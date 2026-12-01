@@ -1,0 +1,13 @@
+name: ochko-jmeter
+services:
+  route-test:
+    image: ochko-server
+    pull_policy: never
+    cpus: "${LOADTEST_CPUS:-1.0}"
+    mem_limit: "${LOADTEST_MEMORY:-512m}"
+    memswap_limit: "${LOADTEST_MEMORY:-512m}"
+    volumes:
+      - ./route_fixture.py:/app/route_fixture.py:ro
+      - ../server/navigation/router.py:/app/navigation/router.py:ro
+    network_mode: host
+    command: ["uvicorn", "route_fixture:app", "--host", "127.0.0.1", "--port", "8787"]

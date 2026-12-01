@@ -101,7 +101,9 @@ def profile_to_osrm(profile: Profile) -> str:
     return PROFILE_TO_OSRM[profile]
 
 
-def build_osrm_url(base_url: str, from_ll, to_ll, profile: Profile) -> str:
+def build_osrm_url(
+    base_url: str, from_ll, to_ll, profile: Profile, *, use_routed_prefix: bool = True
+) -> str:
     """Координаты в пути — ВНИМАНИЕ, порядок `lon,lat`, не `lat,lon`."""
     osrm_profile = profile_to_osrm(profile)
     f_lon, f_lat = from_ll
@@ -113,7 +115,8 @@ def build_osrm_url(base_url: str, from_ll, to_ll, profile: Profile) -> str:
         "overview": "false",
     }
     qs = "&".join(f"{k}={v}" for k, v in params.items())
-    return f"{base_url}/routed-{osrm_profile}/route/v1/{osrm_profile}/{coords}?{qs}"
+    prefix = f"/routed-{osrm_profile}" if use_routed_prefix else ""
+    return f"{base_url.rstrip('/')}{prefix}/route/v1/{osrm_profile}/{coords}?{qs}"
 
 
 def parse_osrm_response(data, profile: Profile) -> dict:
@@ -179,6 +182,7 @@ class OsrmRouter:
         retry_base_delay_ms: int = RETRY_BASE_DELAY_MS,
         *,
         session: aiohttp.ClientSession | None = None,
+        use_routed_prefix: bool = True,
     ) -> None:
         self.base_url = base_url
         self.user_agent = user_agent
@@ -186,11 +190,14 @@ class OsrmRouter:
         self.max_retries = max_retries
         self.retry_base_delay_ms = retry_base_delay_ms
         self._session = session
+        self.use_routed_prefix = use_routed_prefix
         self._lock = asyncio.Lock()
         self._last_request_at: float | None = None
 
     async def route(self, from_ll, to_ll, profile: Profile) -> dict:
-        url = build_osrm_url(self.base_url, from_ll, to_ll, profile)
+        url = build_osrm_url(
+            self.base_url, from_ll, to_ll, profile, use_routed_prefix=self.use_routed_prefix
+        )
         base_delay = self.retry_base_delay_ms / 1000
         for attempt in range(self.max_retries + 1):
             try:
