@@ -1,0 +1,92 @@
+$ curl -si --max-time 10 http://localhost:8787/health
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 03:55:55 GMT
+server: uvicorn
+content-length: 11
+content-type: application/json
+vary: Origin
+
+{"ok":true}exit=0
+
+$ curl -si --max-time 10 -X POST http://localhost:8787/health
+HTTP/1.1 405 Method Not Allowed
+date: Wed, 02 Dec 2026 03:55:58 GMT
+server: uvicorn
+allow: GET
+content-length: 31
+content-type: application/json
+vary: Origin
+
+{"detail":"Method Not Allowed"}exit=0
+
+$ curl -si --max-time 10 http://localhost:8787/health
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 03:56:01 GMT
+server: uvicorn
+content-length: 11
+content-type: application/json
+vary: Origin
+
+{"ok":true}exit=0
+
+$ curl -si --max-time 10 -H "Authorization: Bearer invalid-token-123" http://localhost:8787/health
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 03:56:02 GMT
+server: uvicorn
+content-length: 11
+content-type: application/json
+vary: Origin
+
+{"ok":true}exit=0
+
+$ curl -si --max-time 10 -I http://localhost:8787/health
+HTTP/1.1 405 Method Not Allowed
+date: Wed, 02 Dec 2026 03:56:07 GMT
+server: uvicorn
+allow: GET
+content-length: 31
+content-type: application/json
+vary: Origin
+
+exit=0
+
+$ curl -si --max-time 10 http://localhost:8787/health/
+HTTP/1.1 307 Temporary Redirect
+date: Wed, 02 Dec 2026 03:56:07 GMT
+server: uvicorn
+content-length: 0
+location: http://localhost:8787/health
+vary: Origin
+
+exit=0
+
+$ curl -si --max-time 10 http://localhost:8787/nonexistent-endpoint
+HTTP/1.1 404 Not Found
+date: Wed, 02 Dec 2026 03:56:07 GMT
+server: uvicorn
+content-length: 22
+content-type: application/json
+vary: Origin
+
+{"detail":"Not Found"}exit=0
+
+$ curl -si --max-time 10 -X GET -H "Content-Type: application/json" -d "{\"foo\":\"bar\"}" http://localhost:8787/health
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 03:56:11 GMT
+server: uvicorn
+content-length: 11
+content-type: application/json
+vary: Origin
+
+{"ok":true}exit=0
+
+$ curl -si --max-time 10 http://localhost:8787/health
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 03:56:11 GMT
+server: uvicorn
+content-length: 11
+content-type: application/json
+vary: Origin
+
+{"ok":true}exit=0
+

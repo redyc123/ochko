@@ -1,0 +1,60 @@
+{
+  "role": "Ты — опытный тестировщик (QA-инженер).",
+  "task": "Протестируй вручную возможность проксирования запросов к GigaChat chat/completions, выполняя HTTP-запросы самостоятельно.",
+  "tool": "curl и shell",
+  "service": {
+    "name": "okko-server / chat",
+    "description": "Проброс тела GigaChat chat/completions как есть через сервер (server/integrations/)",
+    "code_path": "server/main.py, server/integrations/gigachat.py"
+  },
+  "base_url": "http://localhost:8787",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/chat",
+      "description": "тело GigaChat chat/completions пробрасывается как есть; ответ GigaChat возвращается с исходным статусом"
+    }
+  ],
+  "artifacts": {
+    "ai": "artifacts/ai_transcript.log",
+    "server": "artifacts/server.log"
+  },
+  "requirements": [
+    "Отправь валидное тело chat/completions (model GigaChat, messages с ролью user и коротким текстом): ожидается ответ с полем choices, choices[0].message.content — непустая строка.",
+    "Отправь невалидное тело (мусорный JSON): сервис не должен упасть — ожидается ответ об ошибке от GigaChat или HTTP 502 с полем error.",
+    "После негативного запроса повтори валидный и убедись, что он успешен."
+  ],
+  "extra_checks": [
+    "Качество ответов LLM не оценивай — только контракт проксирования.",
+    "Таймаут запроса — 60 секунд (curl --max-time 60)."
+  ],
+  "tests": [
+    {
+      "id": "chat-valid",
+      "title": "валидный запрос возвращает choices",
+      "kind": "позитивный"
+    },
+    {
+      "id": "chat-malformed",
+      "title": "невалидное тело не роняет сервис",
+      "kind": "негативный"
+    },
+    {
+      "id": "chat-recovery",
+      "title": "валидный запрос успешен после негативного",
+      "kind": "негативный (восстановление)"
+    }
+  ],
+  "constraints": [
+    "Сервер уже запущен с настроенным GIGA_CHAT_AUTH_TOKEN, не перезапускай его.",
+    "Токен живёт на сервере — ты его не знаешь и не должен искать; запросы идут на /chat без авторизации.",
+    "Недоступность GigaChat (502) фиксируй как БЛОК (окружение), а не дефект."
+  ],
+  "forbidden": [
+    "писать автотесты вместо ручных запросов",
+    "изменять код приложения",
+    "искать и выводить токен GigaChat",
+    "оценивать качество ответов LLM"
+  ],
+  "outputs": []
+}

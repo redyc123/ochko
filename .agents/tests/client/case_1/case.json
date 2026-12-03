@@ -1,0 +1,67 @@
+{
+  "role": "Ты — опытный тестировщик (QA-инженер).",
+  "task": "Протестируй вручную кодирование кадров экрана очков по wire-протоколу v2 FRAME, выполняя код самостоятельно через shell.",
+  "tool": "shell и node/npx tsx (одноразовые скрипты в /tmp, не в репозитории)",
+  "service": {
+    "name": "okko-client / ble frame protocol",
+    "description": "Кодирование 72×40 битмапа в v2 FRAME-пакеты для прошивки очков (client/src/ble/protocol/frame.ts)",
+    "code_path": "client/src/ble/protocol/frame.ts, client/src/ble/protocol/",
+    "docs": "okko/docs/PROTOCOL.md — v2 wire contract"
+  },
+  "base_url": "",
+  "endpoints": [],
+  "artifacts": {
+    "ai": "artifacts/ai_transcript.log"
+  },
+  "requirements": [
+    "Изучи client/src/ble/protocol/frame.ts и okko/docs/PROTOCOL.md.",
+    "Закодируй через реальный encodeFrame чёрный (пустой) кадр 72×40 и сравни байты с примером из PROTOCOL.md побайтово — выведи оба буфера (hex) в протокол.",
+    "Проверь детерминизм: два кодирования одного кадра дают идентичные байты.",
+    "Попробуй закодировать кадр некорректного размера (не 72×40): зафиксируй фактическое поведение (ошибка или молчаливое искажение — второе считай дефектом).",
+    "Проверь, что закодированный кадр компактнее сырых 360 байт за счёт PackBits."
+  ],
+  "extra_checks": [
+    "Все hex-дампы выводи в протокол целиком — по ним валидируется твоя работа."
+  ],
+  "tests": [
+    {
+      "id": "frame-black-vector",
+      "title": "чёрный кадр побайтово совпадает с примером PROTOCOL.md",
+      "kind": "позитивный"
+    },
+    {
+      "id": "frame-deterministic",
+      "title": "повторное кодирование даёт те же байты",
+      "kind": "позитивный"
+    },
+    {
+      "id": "frame-invalid-size",
+      "title": "кадр не 72×40 отклоняется",
+      "kind": "негативный"
+    },
+    {
+      "id": "frame-packbits-compact",
+      "title": "пустой кадр компактнее 360 байт",
+      "kind": "граничный"
+    }
+  ],
+  "constraints": [
+    "Скрипты пиши в /tmp, репозиторий не меняй.",
+    "Вызывай реальный encodeFrame из client/src/ble/protocol/, не копируй его код."
+  ],
+  "forbidden": [
+    "писать автотесты (jest) вместо ручных проверок",
+    "изменять код приложения и PROTOCOL.md",
+    "подменять encodeFrame собственной реализацией"
+  ],
+  "outputs": [
+    {
+      "path": "artifacts/black_frame_1.hex",
+      "description": "hex первого кодирования чёрного кадра 72×40 реальным encodeFrame"
+    },
+    {
+      "path": "artifacts/black_frame_2.hex",
+      "description": "hex второго кодирования того же кадра (для проверки детерминизма)"
+    }
+  ]
+}

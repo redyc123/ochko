@@ -1,0 +1,72 @@
+{
+  "role": "Ты — опытный тестировщик (QA-инженер).",
+  "task": "Протестируй вручную возможность сессионного диалога с ИИ-агентом (GigaChat), выполняя HTTP-запросы самостоятельно.",
+  "tool": "curl и shell",
+  "service": {
+    "name": "okko-server / agent",
+    "description": "Сессионный диалог агента: LLM + инструменты навигации, сессии в памяти (server/agent/)",
+    "code_path": "server/main.py, server/agent/"
+  },
+  "base_url": "http://localhost:8787",
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/agent",
+      "description": "диалог. Тело: {\"session_id\": str|null, \"user_text\": str, \"context\": {position, nav_status, action_results}}. Ответ: {\"session_id\", \"reply\": {display, full, candidates, actions}}"
+    }
+  ],
+  "artifacts": {
+    "ai": "artifacts/ai_transcript.log",
+    "server": "artifacts/server.log"
+  },
+  "requirements": [
+    "Отправь первый запрос с session_id=null и user_text «Привет»: ожидается HTTP 200, непустой session_id и reply с полями display, full, candidates, actions.",
+    "Извлеки session_id из ответа (jq) и отправь второй запрос с этим session_id: в ответе должен вернуться ТОТ ЖЕ session_id.",
+    "Отправь запрос с position в context (lat/lon центра Екатеринбурга): запрос должен обработаться без ошибки.",
+    "Отправь запрос с пустым user_text: сервис не должен упасть.",
+    "После всех запросов убедись через GET /health, что сервис жив."
+  ],
+  "extra_checks": [
+    "Качество ответов LLM не оценивай — только контракт API (коды, поля, сессии).",
+    "Ответы LLM долгие: таймаут запроса — 60 секунд (curl --max-time 60)."
+  ],
+  "tests": [
+    {
+      "id": "agent-new-session",
+      "title": "новая сессия возвращает session_id и reply",
+      "kind": "позитивный"
+    },
+    {
+      "id": "agent-reply-structure",
+      "title": "reply содержит display/full/candidates/actions",
+      "kind": "позитивный"
+    },
+    {
+      "id": "agent-session-continuity",
+      "title": "второй запрос сохраняет session_id",
+      "kind": "позитивный (состояние)"
+    },
+    {
+      "id": "agent-position-context",
+      "title": "запрос с position обрабатывается",
+      "kind": "позитивный"
+    },
+    {
+      "id": "agent-empty-text",
+      "title": "пустой user_text не роняет сервис",
+      "kind": "негативный"
+    }
+  ],
+  "constraints": [
+    "Сервер уже запущен с настроенным GIGA_CHAT_AUTH_TOKEN, не перезапускай его.",
+    "Сессии в памяти: session_id живёт до перезапуска сервера — используй только полученный в этой сессии.",
+    "Ответ 502 от GigaChat фиксируй как БЛОК (окружение), а не дефект."
+  ],
+  "forbidden": [
+    "писать автотесты вместо ручных запросов",
+    "изменять код приложения",
+    "оценивать смысловое качество ответов LLM",
+    "выводить токен GigaChat в протокол"
+  ],
+  "outputs": []
+}
