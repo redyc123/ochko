@@ -1,0 +1,5 @@
+services:
+  server:
+    cpus: "${LOADTEST_CPUS:-1.0}"
+    mem_limit: "${LOADTEST_MEMORY:-512m}"
+    memswap_limit: "${LOADTEST_MEMORY:-512m}"
