@@ -95,6 +95,16 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
   // Двойное нажатие на очках — спросить голосом; wake word — тоже.
   glassesApi().onButton((kind) => {
+    if ((kind === ButtonKind.SHORT || kind === ButtonKind.DOUBLE) && get().status === 'error') {
+      set({
+        status: get().candidates.length ? 'awaiting_choice' : 'idle',
+        errorMessage: null,
+      });
+      void glassesApi()
+        .clear(ClearLayer.AGENT)
+        .catch(() => undefined);
+      return;
+    }
     if (kind !== ButtonKind.DOUBLE) return;
     if (useDeviceStore.getState().mode === 'ble') void askFromGlasses();
     else void get().toggleListening();

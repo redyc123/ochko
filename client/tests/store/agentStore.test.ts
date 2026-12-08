@@ -1,3 +1,5 @@
+import { ButtonKind } from '@/ble/protocol/events';
+import { selectActiveContent } from '@/emulator/screenState';
 import { ManeuverIcon } from '@/nav/maneuverMap';
 import type { Route } from '@/nav/types';
 import { agentTurn, ServerError, type ServerAgentResult } from '@/server/api';
@@ -72,6 +74,22 @@ beforeEach(() => {
 });
 
 describe('agentStore: контекст и результаты действий', () => {
+  it.each([[ButtonKind.SHORT], [ButtonKind.DOUBLE, ButtonKind.SHORT]].map((kinds) => ({ kinds })))(
+    'закрывает ошибку по кнопке ($kinds)',
+    async ({ kinds }) => {
+      const { emulator } = useDeviceStore.getState();
+      mockedAgentTurn.mockRejectedValueOnce(new ServerError('Потеряны кадры аудио.', 0));
+      await useAgentStore.getState().ask('маршрут');
+      expect(selectActiveContent(emulator.getScreenState()).kind).toBe('agent_text');
+
+      for (const kind of kinds) emulator.pressButton(kind);
+
+      expect(useAgentStore.getState()).toMatchObject({ status: 'idle', errorMessage: null });
+      expect(selectActiveContent(emulator.getScreenState()).kind).toBe('idle');
+      expect(mockedAgentTurn).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('передаёт подробный маршрут и результат start_route со следующим запросом', async () => {
     mockedAgentTurn.mockResolvedValueOnce(reply([START_ROUTE])).mockResolvedValueOnce(reply());
 
