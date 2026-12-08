@@ -26,6 +26,8 @@ class Glasses:
         self._recording = False
         self._stop_req = False
         self._audio_flag = asyncio.ThreadSafeFlag()
+        self._display_activity = asyncio.ThreadSafeFlag()
+        self._display_last_press = time.ticks_ms()
         self._lost = 0
         self._sent_overflow = 0
         self._wdt = None
@@ -58,7 +60,7 @@ class Glasses:
         self._rx = (Reassembler(), Reassembler())
 
         from .button import Button
-        self.button = Button(cfg, self._button)
+        self.button = Button(cfg, self._button, self._display_press)
 
         caps = P.CAP_FRAME | P.CAP_PACKBITS | (P.CAP_AUDIO if self.mic.available else 0) \
             | (P.CAP_ANCS if self.ancs else 0)
@@ -156,6 +158,29 @@ class Glasses:
     def _button(self, kind):
         self.log("button", kind)
         self.send_event(P.EV_BUTTON, bytes((kind,)))
+
+    def _display_press(self):
+        self._display_last_press = time.ticks_ms()
+        self._display_activity.set()
+        try:
+            self.display.wake()
+        except OSError:
+            self.display.available = False
+
+    async def _display_idle_task(self):
+        while True:
+            remaining = 40_000 - time.ticks_diff(time.ticks_ms(), self._display_last_press)
+            if remaining > 0:
+                try:
+                    await asyncio.wait_for_ms(self._display_activity.wait(), remaining)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            try:
+                self.display.sleep()
+            except OSError:
+                self.display.available = False
+            await self._display_activity.wait()
 
     # --- обработчики ---
 
@@ -267,8 +292,9 @@ class Glasses:
         while True:
             await self._audio_flag.wait()
             first = True
+            started = time.ticks_ms()
             while self._recording:
-                last = self._stop_req
+                last = self._stop_req or time.ticks_diff(time.ticks_ms(), started) >= 7980
                 flags = (P.AF_FIRST if first else 0) | (P.AF_LAST if last else 0)
                 try:
                     pkt = await mic.read_frame(self._aseq, flags)
@@ -316,6 +342,7 @@ class Glasses:
         self.ble.advertise()
         asyncio.create_task(self._rx_task())
         asyncio.create_task(self.button.run())
+        asyncio.create_task(self._display_idle_task())
         if self.ancs:
             asyncio.create_task(self.ancs.run())
         if self.mic.available:

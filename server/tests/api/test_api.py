@@ -298,3 +298,28 @@ def test_agent_endpoint_passes_rich_context_to_agent():
     assert "Осталось 650 м." in system_prompt
     assert "Следующий манёвр: right" in system_prompt
     assert '"status": "applied"' in system_prompt
+
+
+def test_stt_accepts_pcm_and_rejects_malformed_audio(monkeypatch):
+    from speech.stt import Transcription
+
+    class FakeSpeech:
+        async def transcribe(self, pcm, sample_rate):
+            assert pcm == b"\x01\x00"
+            assert sample_rate == 16000
+            return Transcription("Построй маршрут")
+
+    monkeypatch.setattr(app_state, "stt", FakeSpeech())
+    client = TestClient(app)
+    assert client.post("/stt", content=b"\x01\x00").json() == {
+        "text": "Построй маршрут", "confidence": None,
+    }
+    assert client.post("/stt", content=b"\x01").status_code == 400
+    assert client.post("/stt", content=bytes(420 * 640 + 2)).status_code == 413
+    assert client.post("/stt", content=b"\x01\x00", headers={"X-Sample-Rate": "8000"}).status_code == 400
+
+
+def test_stt_returns_empty_text_for_silence():
+    response = TestClient(app).post("/stt", content=bytes(32000))
+    assert response.status_code == 200
+    assert response.json() == {"text": "", "confidence": None}

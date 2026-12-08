@@ -3280,6 +3280,8 @@ PODS:
     - SocketRocket
     - Yoga
   - SocketRocket (0.7.1)
+  - VoiceBackground (1.0.0):
+    - ExpoModulesCore
   - Yoga (0.0.0)
 
 DEPENDENCIES:
@@ -3394,6 +3396,7 @@ DEPENDENCIES:
   - RNScreens (from `../node_modules/react-native-screens`)
   - RNSVG (from `../node_modules/react-native-svg`)
   - SocketRocket (~> 0.7.1)
+  - VoiceBackground (from `../modules/voice-background/ios`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
 SPEC REPOS:
@@ -3621,6 +3624,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native-screens"
   RNSVG:
     :path: "../node_modules/react-native-svg"
+  VoiceBackground:
+    :path: "../modules/voice-background/ios"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -3736,6 +3741,7 @@ SPEC CHECKSUMS:
   RNScreens: 228d4a60b904d375fbd108f174db502a2f48e251
   RNSVG: db4855056cc926a48181cd50256704276cadd72c
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
+  VoiceBackground: 60ccd3cac9852e0bb0270cdb5385b04077ad5553
   Yoga: 036ab99e2b9e7ee71b3ada998ed11ded63bda2e0
 
 PODFILE CHECKSUM: 5a31ea4d71c7b5e49b6ddff3a160bb8214c42896

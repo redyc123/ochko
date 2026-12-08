@@ -49,16 +49,21 @@ class Mic:
         self.i2s = None
         self._reader = None
 
-    async def read_frame(self, seq, flags):
-        """Читает 20 мс, кодирует и возвращает готовый пакет (тот же буфер каждый раз)."""
+    async def _read_samples(self):
         mv = self._rmv
         got = 0
         n = len(mv)
         while got < n:
             r = await self._reader.readinto(mv[got:])
             if not r:
-                raise OSError("i2s")
-            got += r
+                # ESP32 в режиме asyncio может вернуть 0, пока DMA заполняет буфер.
+                await asyncio.sleep_ms(1)
+            else:
+                got += r
+
+    async def read_frame(self, seq, flags):
+        """Читает 20 мс, кодирует и возвращает готовый пакет (тот же буфер каждый раз)."""
+        await asyncio.wait_for_ms(self._read_samples(), 250)
         st = self.state
         audio_header(self.pkt, seq, flags, st[0], st[1])
         adpcm.encode_i2s(self.raw, self._data, st, self.cfg.mic_shift)

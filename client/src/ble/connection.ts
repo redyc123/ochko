@@ -179,6 +179,13 @@ export class GlassesConnection {
   private snapshot: ConnectionSnapshot = INITIAL_SNAPSHOT;
   private readonly stateListeners = new Set<(s: ConnectionSnapshot) => void>();
   private readonly eventListeners = new Set<(e: GlassesEvent) => void>();
+  private readonly audioListeners = new Set<(frame: Uint8Array) => void>();
+
+  onAudio(listener: (frame: Uint8Array) => void): () => void {
+    this.audioListeners.add(listener);
+    return () => this.audioListeners.delete(listener);
+  }
+
   private readonly subscriptions: Subscription[] = [];
   private displayQueue: SequentialWriteQueue | null = null;
   private controlQueue: SequentialWriteQueue | null = null;
@@ -224,7 +231,7 @@ export class GlassesConnection {
       const info = decodeInfo(base64Decode(infoChar.value ?? ''));
 
       this.setUpWriteQueues(deviceId);
-      this.subscribeToNotifications(deviceId);
+      this.subscribeToNotifications(deviceId, info.caps.audio);
 
       this.update({ state: 'connected', info, errorMessage: null });
     } catch (err) {
@@ -238,14 +245,18 @@ export class GlassesConnection {
 
   async disconnect(): Promise<void> {
     const deviceId = this.snapshot.deviceId;
-    this.subscriptions.forEach((s) => s.remove());
-    this.subscriptions.length = 0;
-    this.displayQueue = null;
-    this.controlQueue = null;
+    this.clearSubscriptions();
     if (deviceId) {
       await this.manager.cancelDeviceConnection(deviceId).catch(() => undefined);
     }
     this.update({ state: 'disconnected', info: null });
+  }
+
+  private clearSubscriptions(): void {
+    this.subscriptions.forEach((s) => s.remove());
+    this.subscriptions.length = 0;
+    this.displayQueue = null;
+    this.controlQueue = null;
   }
 
   async writeDisplay(bytes: Uint8Array): Promise<void> {
@@ -289,7 +300,22 @@ export class GlassesConnection {
     );
   }
 
-  private subscribeToNotifications(deviceId: string): void {
+  private subscribeToNotifications(deviceId: string, audio: boolean): void {
+    if (audio) {
+      this.subscriptions.push(
+        this.manager.monitorCharacteristicForDevice(
+          deviceId,
+          OCHKO_SERVICE_UUID,
+          OCHKO_CHARACTERISTICS.audio,
+          (_error, characteristic) => {
+            if (characteristic?.value) {
+              const frame = base64Decode(characteristic.value);
+              this.audioListeners.forEach((listener) => listener(frame));
+            }
+          },
+        ),
+      );
+    }
     const onEventsNotification = (_error: unknown, characteristic: Characteristic | null) => {
       if (!characteristic?.value) return;
       try {
@@ -309,6 +335,7 @@ export class GlassesConnection {
     );
     this.subscriptions.push(
       this.manager.onDeviceDisconnected(deviceId, () => {
+        this.clearSubscriptions();
         this.update({ state: 'disconnected' });
       }),
     );

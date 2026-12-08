@@ -14,7 +14,7 @@
 - **Роутинг** (`navigation/router.py`) — публичный OSRM (1 req/s, ретраи),
   валидация ответа и ограничение пешего маршрута; маппинг манёвров —
   `navigation/maneuver_map.py`, полилиния — `navigation/polyline.py`.
-- **Распознавание речи** (`speech/stt.py`) — интерфейс, провайдеры Этапа 3.
+- **Распознавание речи** (`speech/stt.py`) — локальный faster-whisper для русского языка.
 - **Прокси GigaChat** (`integrations/gigachat.py`) — держит `GIGA_CHAT_AUTH_TOKEN`
   и сертификат Минцифры вне бандла.
 
@@ -51,7 +51,7 @@ uv run pytest
   `{result: {...}|null}`. Пустой `result` означает, что адрес не найден.
 - `POST /agent` — сессионный диалог агента: `{"session_id"?, "user_text", "context": {position, nav_status}}`
   → `{session_id, reply: {display, full, candidates, actions}}`. `actions` клиент исполняет локально.
-- `POST /stt` — распознавание речи (заглушка без ключей).
+- `POST /stt` — распознавание речи из моно PCM16 LE, 16 кГц.
 
 В приложении адрес задаётся `EXPO_PUBLIC_AGENT_PROXY_URL` (`client/.env`) или
 полем на экране «Ассистент»; телефон и компьютер — в одной сети.
@@ -225,7 +225,10 @@ geocoding и повторяет запрос с названием города 
 с новым токеном. Этим занимаются `lifespan` в `main.py` и `GigaChatClient` в
 `integrations/gigachat.py`.
 
-Эндпоинт `/stt` не участвует в цикле агента и пока остаётся заглушкой.
+Клиент отправляет звук с очков в `/stt` и передаёт распознанный текст в `/agent`.
+При первом запросе с речью сервер скачивает модель faster-whisper `small` с
+Hugging Face. Прогрейте распознавание короткой голосовой командой перед
+проверкой на заблокированном iPhone.
 
 ## Docker
 

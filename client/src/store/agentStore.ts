@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { recordGlasses } from '../agent/glassesAudio';
+import { beginVoiceBackground } from '../agent/voiceBackground';
 import { buildAgentNavStatus } from '../agent/context';
 import { listenOnce, SpeechError, type ListenHandle } from '../agent/speech';
 import { AgentState, ClearLayer } from '../ble/protocol/display';
@@ -6,6 +8,7 @@ import { ButtonKind } from '../ble/protocol/events';
 import type { GeocodeResult } from '../nav/geocode';
 import {
   agentTurn,
+  transcribeGlasses,
   DEFAULT_PROXY_URL,
   ServerError,
   type ServerAgentAction,
@@ -36,7 +39,7 @@ export interface AgentStoreState {
   errorMessage: string | null;
 
   setProxyUrl: (url: string) => void;
-  ask: (text: string) => Promise<void>;
+  ask: (text: string, signal?: AbortSignal) => Promise<void>;
   /** Нажал — слушаем; нажал ещё раз во время записи — заканчиваем фразу. */
   toggleListening: () => Promise<void>;
   chooseCandidate: (index: number) => Promise<void>;
@@ -69,6 +72,8 @@ function executeActions(actions: ServerAgentAction[]): ServerAgentActionResult[]
 export const useAgentStore = create<AgentStoreState>((set, get) => {
   let nextId = 1;
   let listenHandle: ListenHandle | null = null;
+  let glassesRequest: AbortController | null = null;
+  let stopGlasses: (() => void) | null = null;
   let sessionId: string | null = null;
   let actionResults: ServerAgentActionResult[] = [];
 
@@ -82,17 +87,72 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
   function fail(message: string) {
     set({ status: 'error', errorMessage: message, partial: '' });
-    void glassesApi().showAgentState(AgentState.ERROR);
-    void glassesApi().showText(ANSWER_TTL_S, message);
+    void Promise.allSettled([
+      glassesApi().showAgentState(AgentState.ERROR),
+      glassesApi().showText(ANSWER_TTL_S, message),
+    ]);
   }
 
   // Двойное нажатие на очках — спросить голосом; wake word — тоже.
   glassesApi().onButton((kind) => {
-    if (kind === ButtonKind.DOUBLE) void get().toggleListening();
+    if (kind !== ButtonKind.DOUBLE) return;
+    if (useDeviceStore.getState().mode === 'ble') void askFromGlasses();
+    else void get().toggleListening();
   });
   glassesApi().onWakeword(() => {
     if (!listenHandle) void get().toggleListening();
   });
+
+  async function askFromGlasses() {
+    if (glassesRequest) {
+      stopGlasses?.();
+      return;
+    }
+    if (get().status === 'thinking' || get().status === 'listening') return;
+    const connection = useDeviceStore.getState().bleConnection;
+    if (connection.state !== 'connected' || !connection.info?.caps.audio) {
+      fail('Микрофон очков недоступен.');
+      return;
+    }
+    const controller = new AbortController();
+    glassesRequest = controller;
+    let endBackground: (() => Promise<void>) | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    set({ status: 'listening', partial: '', errorMessage: null });
+    void glassesApi().showAgentState(AgentState.LISTENING);
+    try {
+      endBackground = await beginVoiceBackground(controller);
+      const recording = recordGlasses(controller.signal);
+      stopGlasses = recording.stop;
+      const pcm = await recording.result;
+      stopGlasses = null;
+      deadline = setTimeout(() => controller.abort('server-timeout'), 30000);
+      const text = await transcribeGlasses(get().proxyUrl, pcm, controller.signal);
+      if (controller.signal.aborted) throw new Error('Голосовой запрос прерван.');
+      if (text) await get().ask(text, controller.signal);
+      else {
+        set({ status: get().candidates.length ? 'awaiting_choice' : 'idle' });
+        void glassesApi().clear(ClearLayer.AGENT);
+      }
+    } catch (error) {
+      if (glassesRequest === controller && controller.signal.reason !== 'reset') {
+        if (controller.signal.reason === 'background-expired') {
+          fail('iPhone остановил запрос в фоне. Повторите с открытым приложением.');
+        } else if (controller.signal.reason === 'server-timeout') {
+          fail('Сервер не ответил за 30 секунд. Повторите запрос.');
+        } else if (error instanceof TypeError) {
+          fail('Нет связи с сервером голосовых запросов.');
+        } else {
+          fail(error instanceof Error ? error.message : 'Не удалось обработать звук с очков.');
+        }
+      }
+    } finally {
+      clearTimeout(deadline);
+      await endBackground?.().catch(() => undefined);
+      if (glassesRequest === controller) glassesRequest = null;
+      stopGlasses = null;
+    }
+  }
 
   // Вариант выбрали на экране навигации — агенту больше не нужно переспрашивать.
   useNavStore.subscribe((state, prev) => {
@@ -116,7 +176,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       set({ proxyUrl: url });
     },
 
-    ask: async (text) => {
+    ask: async (text, signal) => {
       const question = text.trim();
       if (!question || get().status === 'thinking') return;
       push('user', question);
@@ -125,15 +185,20 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       try {
         const nav = useNavStore.getState();
         const sentActionResults = actionResults;
-        const result = await agentTurn(get().proxyUrl, {
-          session_id: sessionId,
-          user_text: question,
-          context: {
-            position: nav.currentPosition,
-            nav_status: buildAgentNavStatus(nav),
-            action_results: sentActionResults,
+        const result = await agentTurn(
+          get().proxyUrl,
+          {
+            session_id: sessionId,
+            user_text: question,
+            context: {
+              position: nav.currentPosition,
+              nav_status: buildAgentNavStatus(nav),
+              action_results: sentActionResults,
+            },
           },
-        });
+          signal,
+        );
+        if (signal?.aborted) throw new Error('Голосовой запрос прерван.');
         actionResults = actionResults.slice(sentActionResults.length);
         sessionId = result.session_id;
         const reply = result.reply;
@@ -146,18 +211,22 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         // Клиент исполняет маршрут/остановку, которые решил сервер-агент.
         actionResults.push(...executeActions(reply.actions));
         void glassesApi().showAgentState(AgentState.READY);
-        void glassesApi().showText(ANSWER_TTL_S, reply.display);
+        const display = glassesApi().showText(ANSWER_TTL_S, reply.display);
+        if (signal) await display;
+        else void display;
       } catch (err) {
+        if (signal?.aborted) throw err;
         fail(err instanceof ServerError ? err.message : 'Ошибка агента.');
       }
     },
 
     toggleListening: async () => {
+      if (glassesRequest) return;
       if (listenHandle) {
         listenHandle.stop();
         return;
       }
-      if (get().status === 'thinking') return;
+      if (get().status === 'thinking' || get().status === 'listening') return;
       set({ status: 'listening', partial: '', errorMessage: null });
       void glassesApi().showAgentState(AgentState.LISTENING);
       try {
@@ -183,6 +252,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     },
 
     resetDialog: () => {
+      glassesRequest?.abort('reset');
       listenHandle?.abort();
       listenHandle = null;
       sessionId = null;

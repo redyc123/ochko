@@ -108,6 +108,7 @@ export interface DeviceStoreState {
   readonly emulator: EmulatorDevice;
   readonly glassesApi: GlassesApi;
 
+  onAudio: (listener: (frame: Uint8Array) => void) => () => void;
   hydrate: () => Promise<void>;
   setMode: (mode: DeviceMode) => void;
   registerBleManager: (manager: GlassesBleManager & ScanningBleManager) => void;
@@ -132,6 +133,7 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
     battery: null,
     lastDeviceId: null,
     lastDeviceName: null,
+    onAudio: (listener) => connection?.onAudio(listener) ?? (() => {}),
     emulator,
     glassesApi,
 

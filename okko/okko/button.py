@@ -7,9 +7,10 @@ from .gesture import Gesture
 
 
 class Button:
-    def __init__(self, cfg, on_event):
+    def __init__(self, cfg, on_event, on_press=None):
         self.cfg = cfg
         self.on_event = on_event
+        self.on_press = on_press
         self.pin = Pin(cfg.button_pin, Pin.IN, Pin.PULL_UP)
         self.g = Gesture(cfg.debounce_ms, cfg.hold_ms, cfg.double_ms)
         self.flag = asyncio.ThreadSafeFlag()
@@ -22,10 +23,15 @@ class Button:
         g = self.g
         pin = self.pin
         poll = self.cfg.button_poll_ms
+        was_pressed = False
         while True:
             await self.flag.wait()
             while True:
-                for ev in g.update(pin.value() == 0, time.ticks_ms()):
+                pressed = pin.value() == 0
+                if pressed and not was_pressed and self.on_press:
+                    self.on_press()
+                was_pressed = pressed
+                for ev in g.update(pressed, time.ticks_ms()):
                     self.on_event(ev)
                 if not g.busy():
                     break

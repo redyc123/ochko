@@ -16,6 +16,7 @@ class Display:
         self.cfg = cfg
         self.addr = cfg.oled_addr
         self.off = cfg.oled_col_offset
+        self.pad = cfg.oled_pad
         self.buf = bytearray(SCREEN_W * SCREEN_PAGES)  # теневой буфер MONO_VLSB
         self.fb = framebuf.FrameBuffer(self.buf, SCREEN_W, SCREEN_H, framebuf.MONO_VLSB)
         self._tmp = bytearray(SCREEN_W * SCREEN_PAGES)  # распаковка PackBits
@@ -25,6 +26,7 @@ class Display:
         self._ctl = b"\x40"
         self._vec = [self._ctl, None]
         self.on = False
+        self.sleeping = False
         self.available = False  # экран ответил по I2C; без него BLE всё равно стартует
         self.contrast = cfg.oled_contrast
         self.i2c = I2C(cfg.i2c_id, sda=Pin(cfg.i2c_sda), scl=Pin(cfg.i2c_scl), freq=cfg.i2c_freq)
@@ -54,20 +56,20 @@ class Display:
         m = self.cfg.mirror
         seg = 0xA0 if "h" in m else 0xA1
         com = 0xC0 if "v" in m else 0xC8
-        self._c(0xAE, 0xD5, 0x80, 0xA8, 0x27, 0xD3, 0x00, 0x40, 0x8D, 0x14,
+        self._c(0xAE, 0xD5, 0x80, 0xA8, 0x27, 0xD3, self.pad, 0x40, 0x8D, 0x14,
                 0x20, 0x00, seg, com, 0xDA, 0x12, 0x81, self.contrast,
                 0xD9, 0x22, 0xDB, 0x20, 0xAD, 0x30, 0x2E, 0xA4, 0xA6)
         self.flush()
-        self._c(0xAF)
-        self.on = True
+        if not self.sleeping:
+            self.power(True)
         self.available = True
 
     def _window(self, x, page, w, h):
         b = self._win
         b[0] = 0x00
         b[1] = 0x21
-        b[2] = self.off + x
-        b[3] = self.off + x + w - 1
+        b[2] = self.off + self.pad + x
+        b[3] = self.off + self.pad + x + w - 1
         b[4] = 0x22
         b[5] = page
         b[6] = page + h - 1
@@ -87,11 +89,14 @@ class Display:
             raise OSError(19)
 
     def set_brightness(self, level):
+        if level:
+            self.contrast = level
+        if self.sleeping:
+            return
         if level == 0:
             self._c(0xAE)
             self.on = False
         else:
-            self.contrast = level
             self._c(0x81, level, 0xAF)
             self.on = True
 
@@ -99,8 +104,24 @@ class Display:
         self._c(0xAF if on else 0xAE)
         self.on = on
 
+    def sleep(self):
+        self.sleeping = True
+        if self.available and self.on:
+            self.power(False)
+
+    def wake(self):
+        if not self.sleeping:
+            return
+        self.sleeping = False
+        if self.available:
+            self._c(0x81, self.contrast)
+            self.flush()
+            self.power(True)
+
     def clear(self):
         self.fb.fill(0)
+        if self.sleeping:
+            return
         self._check()
         self.flush()
 
@@ -130,6 +151,8 @@ class Display:
         for r in range(h):
             o = (page + r) * SCREEN_W + x
             buf[o:o + w] = data[r * w:r * w + w]
+        if self.sleeping:
+            return ST_OK
         if not self.available:
             return ST_HW_ERROR
         self._send(x, page, w, h, data)
@@ -150,6 +173,8 @@ class Display:
         for s in lines:
             fb.text(s, max(0, (SCREEN_W - 8 * len(s)) // 2), y, 1)
             y += 10
+        if self.sleeping:
+            return
         self._check()
         if not self.on:
             self._c(0xAF)

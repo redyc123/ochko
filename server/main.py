@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -41,7 +42,7 @@ from navigation.router import (
     max_pedestrian_route_distance_meters,
     validate_route,
 )
-from speech.stt import SpeechToText, UnconfiguredSpeechToText
+from speech.stt import SpeechToText, WhisperSpeechToText
 
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("ochko-server")
@@ -107,7 +108,7 @@ class AppState:
         self.geocoder: NominatimClient | None = None
         self.router: OsrmRouter | None = None
         self.sessions: SessionStore = global_store
-        self.stt: SpeechToText | None = None
+        self.stt: SpeechToText = WhisperSpeechToText()
 
 
 app_state = AppState()
@@ -295,14 +296,20 @@ async def agent_endpoint(request: Request) -> Response:
 
 @app.post("/stt")
 async def stt_endpoint(request: Request) -> Response:
-    """Распознавание речи из присланного аудио. Пока заглушка без ключей."""
-    provider: SpeechToText = app_state.stt or UnconfiguredSpeechToText()
-    body = await request.body()
-    sample_rate = int(request.headers.get("X-Sample-Rate", "16000"))
+    if request.headers.get("X-Sample-Rate", "16000") != "16000":
+        return JSONResponse({"error": "Ожидается PCM 16 кГц."}, status_code=400)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > 420 * 640:
+            return JSONResponse({"error": "Запись слишком длинная."}, status_code=413)
+        body.extend(chunk)
+    if not body or len(body) % 2:
+        return JSONResponse({"error": "Ожидается моно PCM 16 бит."}, status_code=400)
     try:
-        result = await provider.transcribe(body, sample_rate)
-    except Exception as err:
-        return JSONResponse({"error": str(err)}, status_code=501)
+        result = await app_state.stt.transcribe(bytes(body), 16000)
+    except Exception:
+        logging.getLogger(__name__).exception("STT request failed")
+        return JSONResponse({"error": "Распознавание речи недоступно."}, status_code=503)
     return JSONResponse({"text": result.text, "confidence": result.confidence})
 
 

@@ -146,11 +146,13 @@ export interface ServerAgentResult {
 export async function agentTurn(
   baseUrl: string,
   params: ServerAgentParams,
+  signal?: AbortSignal,
 ): Promise<ServerAgentResult> {
   const res = await fetch(`${trimTrailingSlash(baseUrl)}/agent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
+    signal,
   });
   const data = (await res.json().catch(() => ({}))) as ServerAgentResult | { error?: string };
   if (!res.ok || !('session_id' in data) || !data.session_id) {
@@ -162,4 +164,22 @@ export async function agentTurn(
 
 function trimTrailingSlash(url: string): string {
   return url.replace(/\/+$/, '');
+}
+
+export async function transcribeGlasses(
+  baseUrl: string,
+  pcm: ArrayBuffer,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(`${trimTrailingSlash(baseUrl)}/stt`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Sample-Rate': '16000' },
+    body: pcm,
+    signal,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || typeof result.text !== 'string') {
+    throw new ServerError(result.error || 'Сервер не распознал звук с очков.', response.status);
+  }
+  return result.text.trim();
 }
