@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { NotificationListener } from '../../modules/notification-listener';
 import type { ScannedGlasses } from '../ble/connection';
+import { DisplayLayoutCard } from '../glasses/DisplayLayoutCard';
 import { EmulatorScreen } from '../emulator/EmulatorScreen';
 import { useDeviceStore } from '../store/deviceStore';
 import { Button } from '@/ui/Button';
@@ -165,6 +166,8 @@ export function DeviceScreen(): React.JSX.Element {
             style={styles.previewButton}
           />
         </SectionCard>
+
+        <DisplayLayoutCard />
 
         <SectionCard title="Устройство">
           <InfoRow

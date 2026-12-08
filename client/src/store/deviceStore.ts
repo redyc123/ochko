@@ -10,6 +10,11 @@ import {
 } from '../ble/connection';
 import { EmulatorDevice } from '../emulator/EmulatorDevice';
 import { GlassesApi, type GlassesTransport } from '../glasses/api';
+import {
+  DEFAULT_DISPLAY_LAYOUT,
+  normalizeDisplayLayout,
+  type DisplayLayout,
+} from '../glasses/displayLayout';
 import { FrameCompositor } from '../glasses/frameCompositor';
 
 export type DeviceMode = 'emulator' | 'ble';
@@ -21,6 +26,7 @@ export interface BatteryState {
 }
 
 const STORAGE_KEY_MODE = 'ochko/deviceMode';
+const STORAGE_KEY_DISPLAY_LAYOUT = 'ochko/displayLayout';
 const STORAGE_KEY_LAST_DEVICE = 'ochko/lastDevice';
 
 const INITIAL_BLE_SNAPSHOT: ConnectionSnapshot = {
@@ -100,6 +106,7 @@ export class DelegatingTransport implements GlassesTransport {
 
 export interface DeviceStoreState {
   mode: DeviceMode;
+  displayLayout: DisplayLayout;
   bleConnection: ConnectionSnapshot;
   battery: BatteryState | null;
   lastDeviceId: string | null;
@@ -110,6 +117,7 @@ export interface DeviceStoreState {
 
   onAudio: (listener: (frame: Uint8Array) => void) => () => void;
   hydrate: () => Promise<void>;
+  setDisplayLayout: (layout: DisplayLayout) => void;
   setMode: (mode: DeviceMode) => void;
   registerBleManager: (manager: GlassesBleManager & ScanningBleManager) => void;
   scan: (onFound: (d: ScannedGlasses) => void, onError?: (message: string) => void) => () => void;
@@ -129,6 +137,7 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
 
   return {
     mode: 'emulator',
+    displayLayout: DEFAULT_DISPLAY_LAYOUT,
     bleConnection: INITIAL_BLE_SNAPSHOT,
     battery: null,
     lastDeviceId: null,
@@ -138,9 +147,11 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
     glassesApi,
 
     hydrate: async () => {
-      const [mode, lastDeviceJson] = await Promise.all([
+      const layoutAtStart = get().displayLayout;
+      const [mode, lastDeviceJson, displayLayoutJson] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEY_MODE),
         AsyncStorage.getItem(STORAGE_KEY_LAST_DEVICE),
+        AsyncStorage.getItem(STORAGE_KEY_DISPLAY_LAYOUT),
       ]);
       const patch: Partial<DeviceStoreState> = {};
       if (mode === 'ble' || mode === 'emulator') {
@@ -155,7 +166,35 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
           // повреждённая запись — игнорируем, не ломаем запуск приложения
         }
       }
+      if (displayLayoutJson && get().displayLayout === layoutAtStart) {
+        try {
+          patch.displayLayout = normalizeDisplayLayout(JSON.parse(displayLayoutJson));
+          void transport.compositor.setDisplayLayout(patch.displayLayout).catch(() => undefined);
+        } catch {
+          // Повреждённая настройка не блокирует подключение.
+        }
+      }
       set(patch);
+    },
+
+    setDisplayLayout: (value) => {
+      const layout = normalizeDisplayLayout(value);
+      set({ displayLayout: layout });
+      void AsyncStorage.setItem(STORAGE_KEY_DISPLAY_LAYOUT, JSON.stringify(layout)).catch(
+        () => undefined,
+      );
+      void transport.compositor
+        .setDisplayLayout(layout)
+        .then(() => {
+          if (
+            get().displayLayout === layout &&
+            get().mode === 'ble' &&
+            get().bleConnection.state === 'connected'
+          ) {
+            return glassesApi.wakeDisplay();
+          }
+        })
+        .catch(() => undefined);
     },
 
     setMode: (mode) => {

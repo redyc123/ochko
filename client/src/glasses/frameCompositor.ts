@@ -10,6 +10,7 @@ import {
   type ActiveContent,
   type EmulatorScreenState,
 } from '../emulator/screenState';
+import { applyDisplayLayout, DEFAULT_DISPLAY_LAYOUT, type DisplayLayout } from './displayLayout';
 import { renderScreen } from './screenRender';
 
 /** Как часто перерисовывать часы: кадр уходит, только если картинка изменилась. */
@@ -24,6 +25,7 @@ export const CLOCK_TICK_MS = 5_000;
 export class FrameCompositor {
   private state: EmulatorScreenState = createInitialScreenState();
   private readonly reassembler = new PacketReassembler();
+  private layout = DEFAULT_DISPLAY_LAYOUT;
   private seq = -1;
   private lastSent: Uint8Array | null = null;
   private sending: Promise<void> | null = null;
@@ -37,6 +39,11 @@ export class FrameCompositor {
     private readonly writeFrame: (bytes: Uint8Array) => Promise<void>,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  setDisplayLayout(layout: DisplayLayout): Promise<void> {
+    this.layout = layout;
+    return this.timer ? this.refresh() : Promise.resolve();
+  }
 
   /** Принимает закодированный пакет display v1 (возможно, фрагмент). */
   handleDisplayPacket(bytes: Uint8Array): Promise<void> {
@@ -74,7 +81,8 @@ export class FrameCompositor {
     try {
       do {
         this.pending = false;
-        const frame = renderScreen(this.activeContent(), this.state.nav, this.now()).data;
+        const bitmap = renderScreen(this.activeContent(), this.state.nav, this.now());
+        const frame = applyDisplayLayout(bitmap, this.layout).data;
         if (this.lastSent && sameBytes(this.lastSent, frame)) continue;
         this.seq = (this.seq + 1) % 256;
         await this.writeFrame(

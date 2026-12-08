@@ -3,6 +3,7 @@ import { NavState } from '../../src/ble/protocol/display';
 import { encodeFrame, packBitsEncode } from '../../src/ble/protocol/frame';
 import { GlassesApi } from '../../src/glasses/api';
 import { Bitmap } from '../../src/glasses/bitmap';
+import { DEFAULT_DISPLAY_LAYOUT } from '../../src/glasses/displayLayout';
 import { FrameCompositor } from '../../src/glasses/frameCompositor';
 import { renderScreen } from '../../src/glasses/screenRender';
 import { createInitialScreenState, selectActiveContent } from '../../src/emulator/screenState';
@@ -57,6 +58,22 @@ function setup(now = new Date(2026, 9, 25, 9, 5)) {
 
 describe('FrameCompositor', () => {
   afterEach(() => jest.useRealTimers());
+
+  it('применяет положение к кадру сразу и сбрасывает его без переподключения', async () => {
+    jest.useFakeTimers();
+    const { frames, compositor } = setup();
+    compositor.start();
+    try {
+      await compositor.refresh();
+      const original = frames.at(-1)!.subarray(4);
+      await compositor.setDisplayLayout({ zoom: 80, x: -4, y: 2 });
+      expect(frames.at(-1)!.subarray(4)).not.toEqual(original);
+      await compositor.setDisplayLayout(DEFAULT_DISPLAY_LAYOUT);
+      expect(frames.at(-1)!.subarray(4)).toEqual(original);
+    } finally {
+      compositor.stop();
+    }
+  });
 
   it('без маршрута показывает часы', () => {
     const state = createInitialScreenState();
