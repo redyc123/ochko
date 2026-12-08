@@ -191,8 +191,17 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       if (!question || get().status === 'thinking') return;
       push('user', question);
       set({ status: 'thinking', errorMessage: null, partial: '' });
-      void glassesApi().showAgentState(AgentState.THINKING);
+      void glassesApi()
+        .showAgentState(AgentState.THINKING)
+        .catch(() => undefined);
+      const controller = signal ? undefined : new AbortController();
+      let endBackground: (() => Promise<void>) | undefined;
       try {
+        const device = useDeviceStore.getState();
+        if (controller && device.mode === 'ble' && device.bleConnection.state === 'connected') {
+          endBackground = await beginVoiceBackground(controller).catch(() => undefined);
+        }
+        const requestSignal = signal ?? (endBackground ? controller?.signal : undefined);
         const nav = useNavStore.getState();
         const sentActionResults = actionResults;
         const result = await agentTurn(
@@ -206,27 +215,42 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
               action_results: sentActionResults,
             },
           },
-          signal,
+          requestSignal,
         );
-        if (signal?.aborted) throw new Error('Голосовой запрос прерван.');
+        if (requestSignal?.aborted) throw new Error('Голосовой запрос прерван.');
         actionResults = actionResults.slice(sentActionResults.length);
         sessionId = result.session_id;
         const reply = result.reply;
         push('assistant', reply.full);
         const awaiting = reply.candidates.length > 0;
+        // Клиент исполняет маршрут/остановку, которые решил сервер-агент.
+        actionResults.push(...executeActions(reply.actions));
+        try {
+          const api = glassesApi();
+          void api.showAgentState(AgentState.READY).catch(() => undefined);
+          await api.showText(ANSWER_TTL_S, reply.display);
+          const device = useDeviceStore.getState();
+          if (device.mode === 'ble' && device.bleConnection.state === 'connected') {
+            await api.wakeDisplay();
+          }
+        } catch {
+          // Текст уже получен и показан в чате. BLE может оборваться при отправке.
+        }
+        await endBackground?.().catch(() => undefined);
+        endBackground = undefined;
         set({
           status: awaiting ? 'awaiting_choice' : 'idle',
           candidates: reply.candidates,
         });
-        // Клиент исполняет маршрут/остановку, которые решил сервер-агент.
-        actionResults.push(...executeActions(reply.actions));
-        void glassesApi().showAgentState(AgentState.READY);
-        const display = glassesApi().showText(ANSWER_TTL_S, reply.display);
-        if (signal) await display;
-        else void display;
       } catch (err) {
         if (signal?.aborted) throw err;
-        fail(err instanceof ServerError ? err.message : 'Ошибка агента.');
+        if (controller?.signal.aborted) {
+          fail('iPhone остановил запрос в фоне. Повторите с открытым приложением.');
+        } else {
+          fail(err instanceof ServerError ? err.message : 'Ошибка агента.');
+        }
+      } finally {
+        await endBackground?.().catch(() => undefined);
       }
     },
 

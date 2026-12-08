@@ -47,6 +47,8 @@ function applyControlMessage(
       return { ...state, brightness: message.level };
     case 'AUDIO_CTRL':
       return { ...state, audioRecording: message.cmd === 1 };
+    case 'DISPLAY_WAKE':
+      return state;
     case 'CONN_PARAMS':
       return { ...state, connFast: message.mode === 1 };
   }

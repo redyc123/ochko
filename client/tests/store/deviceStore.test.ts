@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { base64Decode } from '@/ble/protocol/bytes';
+import { PacketReassembler } from '@/ble/protocol/fragment';
 import { useDeviceStore } from '@/store/deviceStore';
 
 function makeFakeManager() {
-  const writeCalls: unknown[] = [];
+  const writeCalls: [string, string, string, string][] = [];
   const eventListener: { current: ((...args: unknown[]) => void) | null } = { current: null };
   const manager = {
     startDeviceScan: jest.fn(
@@ -17,10 +19,12 @@ function makeFakeManager() {
     readCharacteristicForDevice: jest.fn(async () => ({
       value: 'AQADAQ8A', // encodeInfo({protoVer:1,fwMajor:0,fwMinor:3,fwPatch:1,caps:all}) — проверено в protocol-тестах
     })),
-    writeCharacteristicWithResponseForDevice: jest.fn(async (...args: unknown[]) => {
-      writeCalls.push(args);
-      return { value: null };
-    }),
+    writeCharacteristicWithResponseForDevice: jest.fn(
+      async (...args: (typeof writeCalls)[number]) => {
+        writeCalls.push(args);
+        return { value: null };
+      },
+    ),
     monitorCharacteristicForDevice: jest.fn(
       (_id: string, _s: string, _c: string, listener: (...a: unknown[]) => void) => {
         eventListener.current = listener;
@@ -107,7 +111,11 @@ describe('useDeviceStore: с зарегистрированным BLE-менед
 
     await store.glassesApi.showNavState(5);
 
-    expect(writeCalls).toHaveLength(1); // реальная передача ушла в BLE
+    const reassembler = new PacketReassembler();
+    const frames = writeCalls
+      .map(([, , , value]) => reassembler.push(base64Decode(value)))
+      .filter(Boolean);
+    expect(frames).toHaveLength(2); // Начальный экран и состояние навигации.
     expect(store.emulator.getScreenState().nav.state).toBe(5); // и тут же отражена в превью
   });
 

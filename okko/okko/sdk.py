@@ -75,6 +75,7 @@ class Glasses:
         self.on_message(c, P.T_BRIGHTNESS, self._brightness)
         self.on_message(c, P.T_AUDIO_CTRL, self._audio_ctrl)
         self.on_message(c, P.T_CONN_PARAMS, self._conn_params)
+        self.on_message(c, P.T_DISPLAY_WAKE, self._display_wake)
 
     # --- публичный API ---
 
@@ -158,6 +159,11 @@ class Glasses:
     def _button(self, kind):
         self.log("button", kind)
         self.send_event(P.EV_BUTTON, bytes((kind,)))
+
+    def _display_wake(self, p):
+        if len(p):
+            return P.ST_BAD_LENGTH
+        self._display_press()
 
     def _display_press(self):
         self._display_last_press = time.ticks_ms()

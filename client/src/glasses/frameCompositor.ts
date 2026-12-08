@@ -26,7 +26,7 @@ export class FrameCompositor {
   private readonly reassembler = new PacketReassembler();
   private seq = -1;
   private lastSent: Uint8Array | null = null;
-  private sending = false;
+  private sending: Promise<void> | null = null;
   private pending = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private notifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -61,12 +61,16 @@ export class FrameCompositor {
   }
 
   /** Перерисовывает экран; кадр уходит, только если он отличается от отправленного. */
-  async refresh(): Promise<void> {
+  refresh(): Promise<void> {
     if (this.sending) {
       this.pending = true;
-      return;
+      return this.sending;
     }
-    this.sending = true;
+    this.sending = Promise.resolve().then(() => this.flush());
+    return this.sending;
+  }
+
+  private async flush(): Promise<void> {
     try {
       do {
         this.pending = false;
@@ -79,7 +83,7 @@ export class FrameCompositor {
         this.lastSent = frame;
       } while (this.pending);
     } finally {
-      this.sending = false;
+      this.sending = null;
     }
   }
 

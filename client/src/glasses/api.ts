@@ -123,6 +123,10 @@ export class GlassesApi {
     return this.sendControl({ type: 'AUDIO_CTRL', cmd });
   }
 
+  wakeDisplay(): Promise<void> {
+    return this.sendControl({ type: 'DISPLAY_WAKE' });
+  }
+
   setConnParams(mode: number): Promise<void> {
     return this.sendControl({ type: 'CONN_PARAMS', mode });
   }
