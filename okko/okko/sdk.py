@@ -28,6 +28,8 @@ class Glasses:
         self._audio_flag = asyncio.ThreadSafeFlag()
         self._display_activity = asyncio.ThreadSafeFlag()
         self._display_last_press = time.ticks_ms()
+        self._clock_layout = None
+        self._clock_minute = None
         self._lost = 0
         self._sent_overflow = 0
         self._wdt = None
@@ -62,20 +64,21 @@ class Glasses:
         from .button import Button
         self.button = Button(cfg, self._button, self._display_press)
 
-        caps = P.CAP_FRAME | P.CAP_PACKBITS | (P.CAP_AUDIO if self.mic.available else 0) \
+        caps = P.CAP_FRAME | P.CAP_PACKBITS | P.CAP_LOCAL_CLOCK | (P.CAP_AUDIO if self.mic.available else 0) \
             | (P.CAP_ANCS if self.ancs else 0)
         self.info = P.encode_info(cfg.fw_version, caps)
         self.ble.set_info(self.info)
 
         d = P.CH_DISPLAY
         c = P.CH_CONTROL
-        self.on_message(d, P.T_FRAME, self.display.frame)
+        self.on_message(d, P.T_FRAME, self._frame)
         self.on_message(d, P.T_CLEAR, self._clear)
         self.on_message(c, P.T_SET_TIME, self._set_time)
         self.on_message(c, P.T_BRIGHTNESS, self._brightness)
         self.on_message(c, P.T_AUDIO_CTRL, self._audio_ctrl)
         self.on_message(c, P.T_CONN_PARAMS, self._conn_params)
         self.on_message(c, P.T_DISPLAY_WAKE, self._display_wake)
+        self.on_message(c, P.T_LOCAL_CLOCK, self._local_clock)
 
     # --- публичный API ---
 
@@ -136,6 +139,7 @@ class Glasses:
 
     def _disconnected(self):
         self.log("disconnected")
+        self._clock_layout = None
         if self.ancs:
             self.ancs.stop()
         if self._recording:
@@ -169,6 +173,7 @@ class Glasses:
         self._display_last_press = time.ticks_ms()
         self._display_activity.set()
         try:
+            self._refresh_clock()
             self.display.wake()
         except OSError:
             self.display.available = False
@@ -190,8 +195,44 @@ class Glasses:
 
     # --- обработчики ---
 
+    def _frame(self, p):
+        result = self.display.frame(p)
+        if result == P.ST_OK:
+            self._clock_layout = None
+        return result
+
     def _clear(self, p):
+        self._clock_layout = None
         self.display.clear()
+
+    def _local_clock(self, p):
+        if len(p) != 9:
+            return P.ST_BAD_LENGTH
+        zoom, x, y = p[6], p[7] - 128, p[8] - 128
+        if not (60 <= zoom <= 140 and -20 <= x <= 20 and -12 <= y <= 12):
+            return P.ST_BAD_LENGTH
+        self._set_time(p)
+        self._clock_layout = (zoom, x, y)
+        self._clock_minute = None
+        self._refresh_clock()
+
+    def _refresh_clock(self):
+        if self._clock_layout is None:
+            return
+        now = time.localtime()
+        minute = now[:5]
+        if minute != self._clock_minute:
+            self.display.show_clock(now, self._clock_layout)
+            self._clock_minute = minute
+
+    async def _clock_task(self):
+        while True:
+            if self.display.on and self.display.available:
+                try:
+                    self._refresh_clock()
+                except OSError:
+                    self.display.available = False
+            await asyncio.sleep_ms(500)
 
     def _set_time(self, p):
         if len(p) < 6:
@@ -200,7 +241,8 @@ class Glasses:
         tz = p[4] | (p[5] << 8)
         if tz >= 0x8000:
             tz -= 0x10000
-        t = time.gmtime(unix - 946684800 + tz * 60)  # эпоха MicroPython на ESP32 — 2000 год
+        epoch_offset = 946684800 if time.gmtime(0)[0] == 2000 else 0
+        t = time.gmtime(unix - epoch_offset + tz * 60)
         machine.RTC().datetime((t[0], t[1], t[2], t[6], t[3], t[4], t[5], 0))
 
     def _brightness(self, p):
@@ -349,6 +391,7 @@ class Glasses:
         asyncio.create_task(self._rx_task())
         asyncio.create_task(self.button.run())
         asyncio.create_task(self._display_idle_task())
+        asyncio.create_task(self._clock_task())
         if self.ancs:
             asyncio.create_task(self.ancs.run())
         if self.mic.available:

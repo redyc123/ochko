@@ -10,6 +10,32 @@ from .protocol import (SCREEN_W, SCREEN_H, SCREEN_PAGES, ENC_RAW, ENC_PACKBITS, 
 
 _FRAME_HDR = 5
 
+# Те же глифы 5×7, что в часах приложения.
+_CLOCK_GLYPHS = {
+    '0': bytes((62, 81, 73, 69, 62)),
+    '1': bytes((0, 66, 127, 64, 0)),
+    '2': bytes((66, 97, 81, 73, 70)),
+    '3': bytes((33, 65, 69, 75, 49)),
+    '4': bytes((24, 20, 18, 127, 16)),
+    '5': bytes((39, 69, 69, 69, 57)),
+    '6': bytes((60, 74, 73, 73, 48)),
+    '7': bytes((1, 113, 9, 5, 3)),
+    '8': bytes((54, 73, 73, 73, 54)),
+    '9': bytes((6, 73, 73, 41, 30)),
+    ':': bytes((0, 54, 54, 0, 0)),
+    '.': bytes((0, 96, 96, 0, 0)),
+    ' ': bytes((0, 0, 0, 0, 0)),
+    'П': bytes((127, 1, 1, 1, 127)),
+    'Н': bytes((127, 8, 8, 8, 127)),
+    'В': bytes((127, 73, 73, 73, 54)),
+    'Т': bytes((1, 1, 127, 1, 1)),
+    'С': bytes((62, 65, 65, 65, 34)),
+    'Р': bytes((127, 9, 9, 9, 6)),
+    'Ч': bytes((7, 8, 8, 8, 127)),
+    'Б': bytes((127, 73, 73, 73, 49)),
+}
+_WEEKDAYS = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")
+
 
 class Display:
     def __init__(self, cfg):
@@ -21,6 +47,7 @@ class Display:
         self.fb = framebuf.FrameBuffer(self.buf, SCREEN_W, SCREEN_H, framebuf.MONO_VLSB)
         self._tmp = bytearray(SCREEN_W * SCREEN_PAGES)  # распаковка PackBits
         self._tmv = memoryview(self._tmp)
+        self._clock_fb = framebuf.FrameBuffer(self._tmp, SCREEN_W, SCREEN_H, framebuf.MONO_VLSB)
         self._cmd = bytearray(2)
         self._win = bytearray(7)
         self._ctl = b"\x40"
@@ -117,6 +144,34 @@ class Display:
             self._c(0x81, self.contrast)
             self.flush()
             self.power(True)
+
+    def _clock_line(self, text, y, scale):
+        x = (SCREEN_W - (len(text) * 6 - 1) * scale) // 2
+        for char in text:
+            for column, bits in enumerate(_CLOCK_GLYPHS[char]):
+                for row in range(7):
+                    if bits & (1 << row):
+                        self._clock_fb.fill_rect(x + column * scale, y + row * scale, scale, scale, 1)
+            x += 6 * scale
+
+    def show_clock(self, now, layout):
+        self._clock_fb.fill(0)
+        self._clock_line("%02d:%02d" % (now[3], now[4]), 4, 2)
+        self._clock_line("%s %02d.%02d" % (_WEEKDAYS[now[6]], now[2], now[1]), 26, 1)
+        zoom, dx, dy = layout
+        if layout == (100, 0, 0):
+            self.buf[:] = self._tmp
+        else:
+            self.fb.fill(0)
+            for y in range(SCREEN_H):
+                sy = ((2*y - SCREEN_H + 1 - 2*dy)*100 + SCREEN_H*zoom) // (2*zoom)
+                if 0 <= sy < SCREEN_H:
+                    for x in range(SCREEN_W):
+                        sx = ((2*x - SCREEN_W + 1 - 2*dx)*100 + SCREEN_W*zoom) // (2*zoom)
+                        if 0 <= sx < SCREEN_W and self._clock_fb.pixel(sx, sy):
+                            self.fb.pixel(x, y, 1)
+        if self.available and self.on:
+            self.flush()
 
     def clear(self):
         self.fb.fill(0)

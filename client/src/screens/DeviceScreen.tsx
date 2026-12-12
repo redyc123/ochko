@@ -63,10 +63,6 @@ export function DeviceScreen(): React.JSX.Element {
   const [scanError, setScanError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  useEffect(() => {
-    useDeviceStore.getState().hydrate();
-  }, []);
-
   const info = mode === 'emulator' ? emulator.info : bleConnection.info;
   const isEmulator = mode === 'emulator';
   const connectionLabel = isEmulator
@@ -220,7 +216,7 @@ export function DeviceScreen(): React.JSX.Element {
                       key={device.id}
                       accessibilityRole="button"
                       accessibilityLabel={device.name ?? device.id}
-                      onPress={() => connect(device.id, device.name)}
+                      onPress={() => void connect(device.id, device.name).catch(() => undefined)}
                       style={({ pressed }) => [
                         styles.deviceRow,
                         index === found.length - 1 ? null : styles.deviceDivider,

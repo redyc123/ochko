@@ -5,6 +5,7 @@ export const Capability = {
   WAKEWORD: 1 << 1,
   NAV_ICONS: 1 << 2,
   CYRILLIC: 1 << 3,
+  LOCAL_CLOCK: 1 << 7,
 } as const;
 
 export interface GlassesCapabilities {
@@ -12,6 +13,7 @@ export interface GlassesCapabilities {
   wakeword: boolean;
   navIcons: boolean;
   cyrillic: boolean;
+  localClock?: boolean;
 }
 
 export interface GlassesInfo {
@@ -27,7 +29,8 @@ export function encodeInfo(info: GlassesInfo): Uint8Array {
     (info.caps.audio ? Capability.AUDIO : 0) |
     (info.caps.wakeword ? Capability.WAKEWORD : 0) |
     (info.caps.navIcons ? Capability.NAV_ICONS : 0) |
-    (info.caps.cyrillic ? Capability.CYRILLIC : 0);
+    (info.caps.cyrillic ? Capability.CYRILLIC : 0) |
+    (info.caps.localClock ? Capability.LOCAL_CLOCK : 0);
   return new ByteWriter()
     .u8(info.protoVer)
     .u8(info.fwMajor)
@@ -54,6 +57,7 @@ export function decodeInfo(data: Uint8Array): GlassesInfo {
       wakeword: (caps & Capability.WAKEWORD) !== 0,
       navIcons: (caps & Capability.NAV_ICONS) !== 0,
       cyrillic: (caps & Capability.CYRILLIC) !== 0,
+      ...(caps & Capability.LOCAL_CLOCK ? { localClock: true } : {}),
     },
   };
 }

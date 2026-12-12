@@ -26,6 +26,8 @@ export class FrameCompositor {
   private state: EmulatorScreenState = createInitialScreenState();
   private readonly reassembler = new PacketReassembler();
   private layout = DEFAULT_DISPLAY_LAYOUT;
+  private writeClock?: (now: Date, layout: DisplayLayout) => Promise<void>;
+  private clockSync: { at: number; offset: number; layout: DisplayLayout } | null = null;
   private seq = -1;
   private lastSent: Uint8Array | null = null;
   private sending: Promise<void> | null = null;
@@ -81,7 +83,26 @@ export class FrameCompositor {
     try {
       do {
         this.pending = false;
-        const bitmap = renderScreen(this.activeContent(), this.state.nav, this.now());
+        const content = this.activeContent();
+        const now = this.now();
+        if (content.kind === 'idle' && this.writeClock) {
+          const at = now.getTime();
+          const offset = now.getTimezoneOffset();
+          const layout = this.layout;
+          const previous = this.clockSync;
+          if (
+            !previous ||
+            previous.layout !== layout ||
+            previous.offset !== offset ||
+            Math.abs(at - previous.at) >= 300_000
+          ) {
+            await this.writeClock(now, layout);
+            this.clockSync = { at, offset, layout };
+            this.lastSent = null;
+          }
+          continue;
+        }
+        const bitmap = renderScreen(content, this.state.nav, now);
         const frame = applyDisplayLayout(bitmap, this.layout).data;
         if (this.lastSent && sameBytes(this.lastSent, frame)) continue;
         this.seq = (this.seq + 1) % 256;
@@ -89,6 +110,7 @@ export class FrameCompositor {
           encodeFrame({ x: 0, page: 0, w: SCREEN_WIDTH, hPages: SCREEN_PAGES }, frame, this.seq),
         );
         this.lastSent = frame;
+        this.clockSync = null;
       } while (this.pending);
     } finally {
       this.sending = null;
@@ -119,9 +141,10 @@ export class FrameCompositor {
   }
 
   /** Новое соединение: экран очков неизвестен, следующий кадр уйдёт обязательно. */
-  start(): void {
+  start(writeClock?: (now: Date, layout: DisplayLayout) => Promise<void>): void {
     this.lastSent = null;
     this.stop();
+    this.writeClock = writeClock;
     this.timer = setInterval(() => {
       this.refresh().catch(() => undefined);
     }, CLOCK_TICK_MS);
@@ -129,6 +152,8 @@ export class FrameCompositor {
   }
 
   stop(): void {
+    this.clockSync = null;
+    this.writeClock = undefined;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.notifyTimer) clearTimeout(this.notifyTimer);

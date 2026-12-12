@@ -140,7 +140,8 @@ export type GlassesBleManager = Pick<
   | 'writeCharacteristicWithResponseForDevice'
   | 'monitorCharacteristicForDevice'
   | 'onDeviceDisconnected'
->;
+> &
+  Partial<Pick<BleManager, 'isDeviceConnected'>>;
 
 export type ScanningBleManager = Pick<BleManager, 'startDeviceScan' | 'stopDeviceScan'>;
 
@@ -190,6 +191,7 @@ export class GlassesConnection {
   private displayQueue: SequentialWriteQueue | null = null;
   private controlQueue: SequentialWriteQueue | null = null;
   private maxWriteSize = DEFAULT_ATT_MTU - ATT_WRITE_OVERHEAD;
+  private attempt = 0;
 
   constructor(
     private readonly manager: GlassesBleManager,
@@ -215,10 +217,27 @@ export class GlassesConnection {
     this.stateListeners.forEach((l) => l(this.snapshot));
   }
 
-  async connect(deviceId: string, deviceName: string | null): Promise<void> {
-    this.update({ state: 'connecting', deviceId, deviceName, errorMessage: null });
+  async isConnected(): Promise<boolean> {
+    const { state, deviceId } = this.snapshot;
+    if (state !== 'connected' || !deviceId) return false;
+    return (await this.manager.isDeviceConnected?.(deviceId).catch(() => false)) ?? true;
+  }
+
+  async connect(deviceId: string, deviceName: string | null, timeout?: number): Promise<void> {
+    const attempt = ++this.attempt;
+    const checkAttempt = () => {
+      if (attempt !== this.attempt) throw new Error('Подключение отменено.');
+    };
+    this.clearSubscriptions();
+    this.update({ state: 'connecting', deviceId, deviceName, info: null, errorMessage: null });
     try {
-      await this.manager.connectToDevice(deviceId);
+      const alreadyConnected = await this.manager.isDeviceConnected?.(deviceId).catch(() => false);
+      checkAttempt();
+      if (!alreadyConnected) {
+        if (timeout) await this.manager.connectToDevice(deviceId, { timeout });
+        else await this.manager.connectToDevice(deviceId);
+      }
+      checkAttempt();
       await this.manager.discoverAllServicesAndCharacteristicsForDevice(deviceId);
       const device = await this.manager.requestMTUForDevice(deviceId, this.requestedMtu);
       this.maxWriteSize = (device?.mtu || DEFAULT_ATT_MTU) - ATT_WRITE_OVERHEAD;
@@ -230,26 +249,30 @@ export class GlassesConnection {
       );
       const info = decodeInfo(base64Decode(infoChar.value ?? ''));
 
+      checkAttempt();
       this.setUpWriteQueues(deviceId);
       this.subscribeToNotifications(deviceId, info.caps.audio);
 
       this.update({ state: 'connected', info, errorMessage: null });
     } catch (err) {
-      this.update({
-        state: isPairingRequiredError(err) ? 'pairing_required' : 'error',
-        errorMessage: mapBleErrorToMessage(err),
-      });
+      if (attempt === this.attempt) {
+        this.update({
+          state: isPairingRequiredError(err) ? 'pairing_required' : 'error',
+          errorMessage: mapBleErrorToMessage(err),
+        });
+      }
       throw err;
     }
   }
 
   async disconnect(): Promise<void> {
+    const attempt = ++this.attempt;
     const deviceId = this.snapshot.deviceId;
     this.clearSubscriptions();
     if (deviceId) {
       await this.manager.cancelDeviceConnection(deviceId).catch(() => undefined);
     }
-    this.update({ state: 'disconnected', info: null });
+    if (attempt === this.attempt) this.update({ state: 'disconnected', info: null });
   }
 
   private clearSubscriptions(): void {

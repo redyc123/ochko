@@ -7,6 +7,7 @@ export const ControlType = {
   AUDIO_CTRL: 0x03,
   CONN_PARAMS: 0x04,
   DISPLAY_WAKE: 0x05,
+  LOCAL_CLOCK: 0x06,
 } as const;
 
 export const AudioCtrlCmd = { STOP: 0, START: 1 } as const;
@@ -17,7 +18,8 @@ export type ControlMessage =
   | { type: 'BRIGHTNESS'; level: number }
   | { type: 'AUDIO_CTRL'; cmd: number }
   | { type: 'CONN_PARAMS'; mode: number }
-  | { type: 'DISPLAY_WAKE' };
+  | { type: 'DISPLAY_WAKE' }
+  | { type: 'LOCAL_CLOCK'; unix: number; tzMin: number; zoom: number; x: number; y: number };
 
 function encodePayload(msg: ControlMessage): { type: number; payload: Uint8Array } {
   switch (msg.type) {
@@ -33,6 +35,17 @@ function encodePayload(msg: ControlMessage): { type: number; payload: Uint8Array
       };
     case 'AUDIO_CTRL':
       return { type: ControlType.AUDIO_CTRL, payload: new ByteWriter().u8(msg.cmd).toUint8Array() };
+    case 'LOCAL_CLOCK':
+      return {
+        type: ControlType.LOCAL_CLOCK,
+        payload: new ByteWriter()
+          .u32(msg.unix)
+          .i16(msg.tzMin)
+          .u8(msg.zoom)
+          .u8(msg.x + 128)
+          .u8(msg.y + 128)
+          .toUint8Array(),
+      };
     case 'DISPLAY_WAKE':
       return { type: ControlType.DISPLAY_WAKE, payload: new Uint8Array(0) };
     case 'CONN_PARAMS':
@@ -61,6 +74,18 @@ export function decodeControlMessage(packet: Uint8Array): { seq: number; message
       return { seq: header.seq, message: { type: 'BRIGHTNESS', level: r.u8() } };
     case ControlType.AUDIO_CTRL:
       return { seq: header.seq, message: { type: 'AUDIO_CTRL', cmd: r.u8() } };
+    case ControlType.LOCAL_CLOCK:
+      return {
+        seq: header.seq,
+        message: {
+          type: 'LOCAL_CLOCK',
+          unix: r.u32(),
+          tzMin: r.i16(),
+          zoom: r.u8(),
+          x: r.u8() - 128,
+          y: r.u8() - 128,
+        },
+      };
     case ControlType.DISPLAY_WAKE:
       return { seq: header.seq, message: { type: 'DISPLAY_WAKE' } };
     case ControlType.CONN_PARAMS:

@@ -1,5 +1,5 @@
 import { bytesToHex, hexToBytes } from '../../src/ble/protocol/bytes';
-import { NavState } from '../../src/ble/protocol/display';
+import { ClearLayer, NavState } from '../../src/ble/protocol/display';
 import { encodeFrame, packBitsEncode } from '../../src/ble/protocol/frame';
 import { GlassesApi } from '../../src/glasses/api';
 import { Bitmap } from '../../src/glasses/bitmap';
@@ -58,6 +58,24 @@ function setup(now = new Date(2026, 9, 25, 9, 5)) {
 
 describe('FrameCompositor', () => {
   afterEach(() => jest.useRealTimers());
+
+  it('передаёт часы прошивке, а после ответа агента возвращает режим часов', async () => {
+    jest.useFakeTimers();
+    const { frames, compositor, api } = setup();
+    const clock = jest.fn(async () => {});
+    compositor.start(clock);
+    try {
+      await compositor.refresh();
+      expect(clock).toHaveBeenCalledTimes(1);
+      expect(frames).toHaveLength(0);
+      await api.showText(15, 'Ответ');
+      expect(frames).toHaveLength(1);
+      await api.clear(ClearLayer.AGENT);
+      expect(clock).toHaveBeenCalledTimes(2);
+    } finally {
+      compositor.stop();
+    }
+  });
 
   it('применяет положение к кадру сразу и сбрасывает его без переподключения', async () => {
     jest.useFakeTimers();

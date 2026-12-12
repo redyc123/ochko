@@ -4,6 +4,7 @@ import {
   type DisplayMessage,
   type NotifyAppCode,
 } from '../ble/protocol/display';
+import type { DisplayLayout } from './displayLayout';
 import type { GlassesEvent } from '../ble/protocol/events';
 
 /**
@@ -121,6 +122,15 @@ export class GlassesApi {
 
   setAudioCtrl(cmd: number): Promise<void> {
     return this.sendControl({ type: 'AUDIO_CTRL', cmd });
+  }
+
+  showLocalClock(now: Date, layout: DisplayLayout): Promise<void> {
+    return this.sendControl({
+      type: 'LOCAL_CLOCK',
+      unix: Math.floor(now.getTime() / 1000),
+      tzMin: -now.getTimezoneOffset(),
+      ...layout,
+    });
   }
 
   wakeDisplay(): Promise<void> {

@@ -146,6 +146,25 @@ describe('useDeviceStore: с зарегистрированным BLE-менед
 });
 
 describe('useDeviceStore: hydrate восстанавливает режим и последнее устройство', () => {
+  it('восстанавливает подписки сохранённых очков, если BLE уже подключён', async () => {
+    const { manager } = makeFakeManager();
+    const alreadyConnected = { ...manager, isDeviceConnected: jest.fn(async () => true) };
+    const store = useDeviceStore.getState();
+    // @ts-expect-error Фейковый BLE-менеджер.
+    store.registerBleManager(alreadyConnected);
+    await AsyncStorage.setItem('ochko/deviceMode', 'ble');
+    await AsyncStorage.setItem('ochko/lastDevice', JSON.stringify({ id: 'DEV-9', name: 'Очки' }));
+    await store.hydrate();
+    await Promise.all([store.restoreConnection(), store.restoreConnection()]);
+    expect(manager.connectToDevice).not.toHaveBeenCalled();
+    expect(manager.discoverAllServicesAndCharacteristicsForDevice).toHaveBeenCalledTimes(1);
+    expect(manager.monitorCharacteristicForDevice).toHaveBeenCalled();
+    expect(useDeviceStore.getState().bleConnection.state).toBe('connected');
+    await store.disconnect();
+    await store.restoreConnection();
+    expect(manager.discoverAllServicesAndCharacteristicsForDevice).toHaveBeenCalledTimes(1);
+  });
+
   it('читает mode и lastDevice из AsyncStorage', async () => {
     await AsyncStorage.setItem('ochko/deviceMode', 'ble');
     await AsyncStorage.setItem('ochko/lastDevice', JSON.stringify({ id: 'DEV-9', name: 'Очки' }));

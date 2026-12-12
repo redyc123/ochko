@@ -27,6 +27,7 @@ export interface BatteryState {
 
 const STORAGE_KEY_MODE = 'ochko/deviceMode';
 const STORAGE_KEY_DISPLAY_LAYOUT = 'ochko/displayLayout';
+const STORAGE_KEY_AUTO_CONNECT_DISABLED = 'ochko/autoConnectDisabled';
 const STORAGE_KEY_LAST_DEVICE = 'ochko/lastDevice';
 
 const INITIAL_BLE_SNAPSHOT: ConnectionSnapshot = {
@@ -117,6 +118,7 @@ export interface DeviceStoreState {
 
   onAudio: (listener: (frame: Uint8Array) => void) => () => void;
   hydrate: () => Promise<void>;
+  restoreConnection: () => Promise<void>;
   setDisplayLayout: (layout: DisplayLayout) => void;
   setMode: (mode: DeviceMode) => void;
   registerBleManager: (manager: GlassesBleManager & ScanningBleManager) => void;
@@ -130,6 +132,8 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
   const emulator = new EmulatorDevice();
   let scanningManager: ScanningBleManager | null = null;
   let connection: GlassesConnection | null = null;
+  let autoConnectDisabled = false;
+  let restoring: Promise<void> | null = null;
 
   const transport = new DelegatingTransport(emulator, () => get().mode);
   const glassesApi = new GlassesApi(transport);
@@ -148,11 +152,13 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
 
     hydrate: async () => {
       const layoutAtStart = get().displayLayout;
-      const [mode, lastDeviceJson, displayLayoutJson] = await Promise.all([
+      const [mode, lastDeviceJson, displayLayoutJson, disabled] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEY_MODE),
         AsyncStorage.getItem(STORAGE_KEY_LAST_DEVICE),
         AsyncStorage.getItem(STORAGE_KEY_DISPLAY_LAYOUT),
+        AsyncStorage.getItem(STORAGE_KEY_AUTO_CONNECT_DISABLED),
       ]);
+      autoConnectDisabled = disabled === 'true';
       const patch: Partial<DeviceStoreState> = {};
       if (mode === 'ble' || mode === 'emulator') {
         patch.mode = mode;
@@ -175,6 +181,32 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
         }
       }
       set(patch);
+    },
+
+    restoreConnection: () => {
+      if (restoring) return restoring;
+      const active = connection;
+      const { mode, lastDeviceId, lastDeviceName } = get();
+      if (!active || autoConnectDisabled || mode !== 'ble' || !lastDeviceId)
+        return Promise.resolve();
+
+      restoring = (async () => {
+        if (active.getSnapshot().state === 'connecting' || (await active.isConnected())) return;
+        if (
+          active !== connection ||
+          autoConnectDisabled ||
+          get().mode !== 'ble' ||
+          get().lastDeviceId !== lastDeviceId ||
+          active.getSnapshot().state === 'connecting'
+        )
+          return;
+        await active.connect(lastDeviceId, lastDeviceName, 10_000);
+      })()
+        .catch(() => undefined)
+        .finally(() => {
+          restoring = null;
+        });
+      return restoring;
     },
 
     setDisplayLayout: (value) => {
@@ -207,8 +239,13 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
       connection = new GlassesConnection(manager);
       connection.onStateChange((snapshot) => {
         set({ bleConnection: snapshot });
-        if (snapshot.state === 'connected') transport.compositor.start();
-        else transport.compositor.stop();
+        if (snapshot.state === 'connected') {
+          transport.compositor.start(
+            snapshot.info?.caps.localClock
+              ? (now, layout) => glassesApi.showLocalClock(now, layout)
+              : undefined,
+          );
+        } else transport.compositor.stop();
       });
       transport.attachBleConnection(connection);
     },
@@ -225,17 +262,24 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
       if (!connection) {
         throw new Error('BLE-менеджер не зарегистрирован — невозможно подключиться.');
       }
+      if (connection.getSnapshot().state === 'connecting') return;
       await connection.connect(deviceId, name);
+      autoConnectDisabled = false;
+      await AsyncStorage.removeItem(STORAGE_KEY_AUTO_CONNECT_DISABLED);
       set({ lastDeviceId: deviceId, lastDeviceName: name });
       await AsyncStorage.setItem(STORAGE_KEY_LAST_DEVICE, JSON.stringify({ id: deviceId, name }));
     },
 
     disconnect: async () => {
-      await connection?.disconnect();
+      autoConnectDisabled = true;
+      await Promise.all([
+        connection?.disconnect(),
+        AsyncStorage.setItem(STORAGE_KEY_AUTO_CONNECT_DISABLED, 'true'),
+      ]);
     },
 
     forget: async () => {
-      await connection?.disconnect();
+      await get().disconnect();
       set({ lastDeviceId: null, lastDeviceName: null });
       await AsyncStorage.removeItem(STORAGE_KEY_LAST_DEVICE);
     },
