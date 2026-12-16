@@ -7,12 +7,7 @@ import { createInitialScreenState } from '../emulator/screenState';
 import { Button } from '../ui/Button';
 import { SectionCard } from '../ui/SectionCard';
 import { colors, spacing } from '../ui/theme';
-import {
-  applyDisplayLayout,
-  DEFAULT_DISPLAY_LAYOUT,
-  DISPLAY_LAYOUT_LIMITS,
-  type DisplayLayout,
-} from './displayLayout';
+import { DEFAULT_DISPLAY_LAYOUT, DISPLAY_LAYOUT_LIMITS, type DisplayLayout } from './displayLayout';
 import { renderScreen } from './screenRender';
 
 function Stepper({
@@ -68,8 +63,12 @@ function Stepper({
 export function DisplayLayoutCard() {
   const layout = useDeviceStore((state) => state.displayLayout);
   const setLayout = useDeviceStore((state) => state.setDisplayLayout);
-  const sample = renderScreen({ kind: 'idle' }, createInitialScreenState().nav, new Date());
-  const preview = applyDisplayLayout(sample, layout);
+  const preview = renderScreen(
+    { kind: 'idle' },
+    createInitialScreenState().nav,
+    new Date(),
+    layout,
+  );
   let pixels = '';
   for (let y = 0; y < SCREEN_HEIGHT; y++) {
     for (let x = 0; x < SCREEN_WIDTH; x++) {

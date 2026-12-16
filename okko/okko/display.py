@@ -34,6 +34,52 @@ _CLOCK_GLYPHS = {
     'Ч': bytes((7, 8, 8, 8, 127)),
     'Б': bytes((127, 73, 73, 73, 49)),
 }
+_CLOCK_MICRO = {
+    '0': bytes((31, 17, 31)),
+    '1': bytes((18, 31, 16)),
+    '2': bytes((29, 21, 23)),
+    '3': bytes((21, 21, 31)),
+    '4': bytes((7, 4, 31)),
+    '5': bytes((23, 21, 29)),
+    '6': bytes((31, 21, 28)),
+    '7': bytes((1, 29, 3)),
+    '8': bytes((31, 21, 31)),
+    '9': bytes((7, 21, 31)),
+    ':': bytes((0, 10, 0)),
+    '.': bytes((0, 16, 0)),
+    ' ': bytes((0, 0, 0)),
+    'П': bytes((31, 1, 31)),
+    'Н': bytes((31, 4, 31)),
+    'В': bytes((31, 21, 10)),
+    'Т': bytes((1, 31, 1)),
+    'С': bytes((14, 17, 17)),
+    'Р': bytes((31, 5, 2)),
+    'Ч': bytes((3, 6, 31)),
+    'Б': bytes((31, 21, 9)),
+}
+_CLOCK_SMALL = {
+    '0': bytes((30, 33, 33, 30)),
+    '1': bytes((0, 34, 63, 32)),
+    '2': bytes((49, 41, 41, 38)),
+    '3': bytes((33, 37, 37, 26)),
+    '4': bytes((15, 8, 8, 63)),
+    '5': bytes((39, 37, 37, 25)),
+    '6': bytes((30, 41, 41, 16)),
+    '7': bytes((1, 49, 9, 7)),
+    '8': bytes((26, 37, 37, 26)),
+    '9': bytes((6, 41, 41, 30)),
+    ':': bytes((0, 18, 0, 0)),
+    '.': bytes((0, 32, 0, 0)),
+    ' ': bytes((0, 0, 0, 0)),
+    'П': bytes((63, 1, 1, 63)),
+    'Н': bytes((63, 8, 8, 63)),
+    'В': bytes((63, 37, 37, 26)),
+    'Т': bytes((1, 63, 1, 1)),
+    'С': bytes((30, 33, 33, 18)),
+    'Р': bytes((63, 9, 9, 6)),
+    'Ч': bytes((3, 4, 4, 63)),
+    'Б': bytes((63, 37, 37, 25)),
+}
 _WEEKDAYS = ("ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ", "ВС")
 
 
@@ -145,21 +191,27 @@ class Display:
             self.flush()
             self.power(True)
 
-    def _clock_line(self, text, y, scale):
-        x = (SCREEN_W - (len(text) * 6 - 1) * scale) // 2
+    def _clock_line(self, text, y, scale, glyphs):
+        advance = len(glyphs['0']) + 1
+        x = (SCREEN_W - (len(text) * advance - 1) * scale) // 2
         for char in text:
-            for column, bits in enumerate(_CLOCK_GLYPHS[char]):
-                for row in range(7):
+            for column, bits in enumerate(glyphs[char]):
+                for row in range(advance + 1):
                     if bits & (1 << row):
                         self._clock_fb.fill_rect(x + column * scale, y + row * scale, scale, scale, 1)
-            x += 6 * scale
+            x += advance * scale
 
     def show_clock(self, now, layout):
-        self._clock_fb.fill(0)
-        self._clock_line("%02d:%02d" % (now[3], now[4]), 4, 2)
-        self._clock_line("%s %02d.%02d" % (_WEEKDAYS[now[6]], now[2], now[1]), 26, 1)
         zoom, dx, dy = layout
-        if layout == (100, 0, 0):
+        # Как в screenRender.ts: маленькие глифы рисуем сразу в целых пикселях.
+        glyphs = _CLOCK_MICRO if zoom < 80 else _CLOCK_SMALL if zoom < 100 else _CLOCK_GLYPHS
+        size = min(zoom, 100)
+        self._clock_fb.fill(0)
+        self._clock_line("%02d:%02d" % (now[3], now[4]), 20 - (16 * size + 50) // 100, 2, glyphs)
+        date = "%s %02d.%02d" % (_WEEKDAYS[now[6]], now[2], now[1])
+        self._clock_line(date, 20 + (6 * size + 50) // 100, 1, glyphs)
+        zoom = max(zoom, 100)
+        if zoom == 100 and dx == 0 and dy == 0:
             self.buf[:] = self._tmp
         else:
             self.fb.fill(0)

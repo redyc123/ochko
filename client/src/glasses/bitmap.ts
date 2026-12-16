@@ -1,8 +1,12 @@
 import { SCREEN_HEIGHT, SCREEN_PAGES, SCREEN_WIDTH } from '../ble/protocol/frame';
 import { GLYPH_ADVANCE, GLYPH_HEIGHT, glyphColumns, normalizeText } from './font5x7';
 
+export const STANDARD = { advance: GLYPH_ADVANCE, height: GLYPH_HEIGHT, columns: glyphColumns };
+
 /** Монохромный кадр 72×40 сразу в формате памяти SSD1306 (MONO_VLSB). */
 export class Bitmap {
+  constructor(readonly font = STANDARD) {}
+
   readonly data = new Uint8Array(SCREEN_WIDTH * SCREEN_PAGES);
 
   setPixel(x: number, y: number): void {
@@ -11,6 +15,7 @@ export class Bitmap {
   }
 
   getPixel(x: number, y: number): boolean {
+    if (x < 0 || y < 0 || x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return false;
     return (this.data[(y >> 3) * SCREEN_WIDTH + x]! & (1 << (y & 7))) !== 0;
   }
 
@@ -59,24 +64,25 @@ export class Bitmap {
   text(s: string, x: number, y: number, scale = 1): number {
     let cx = x;
     for (const ch of normalizeText(s)) {
-      const cols = glyphColumns(ch);
+      const cols = this.font.columns(ch);
       cols.forEach((bits, col) => {
-        for (let row = 0; row < GLYPH_HEIGHT; row += 1) {
+        for (let row = 0; row < this.font.height; row += 1) {
           if (bits & (1 << row)) this.fillRect(cx + col * scale, y + row * scale, scale, scale);
         }
       });
-      cx += GLYPH_ADVANCE * scale;
+      cx += (cols.length + 1) * scale;
     }
     return cx - x;
   }
 
   centeredText(s: string, y: number, scale = 1): void {
-    this.text(s, Math.floor((SCREEN_WIDTH - textWidth(s, scale)) / 2), y, scale);
+    this.text(s, Math.floor((SCREEN_WIDTH - textWidth(s, scale, this.font)) / 2), y, scale);
   }
 }
 
 /** Ширина строки без хвостового межбуквенного пробела. */
-export function textWidth(s: string, scale = 1): number {
-  const n = [...normalizeText(s)].length;
-  return n === 0 ? 0 : (n * GLYPH_ADVANCE - 1) * scale;
+export function textWidth(s: string, scale = 1, font = STANDARD): number {
+  let width = 0;
+  for (const ch of normalizeText(s)) width += font.columns(ch).length + 1;
+  return Math.max(0, width - 1) * scale;
 }

@@ -10,7 +10,7 @@ import {
   type ActiveContent,
   type EmulatorScreenState,
 } from '../emulator/screenState';
-import { applyDisplayLayout, DEFAULT_DISPLAY_LAYOUT, type DisplayLayout } from './displayLayout';
+import { DEFAULT_DISPLAY_LAYOUT, type DisplayLayout } from './displayLayout';
 import { renderScreen } from './screenRender';
 
 /** Как часто перерисовывать часы: кадр уходит, только если картинка изменилась. */
@@ -102,8 +102,7 @@ export class FrameCompositor {
           }
           continue;
         }
-        const bitmap = renderScreen(content, this.state.nav, now);
-        const frame = applyDisplayLayout(bitmap, this.layout).data;
+        const frame = renderScreen(content, this.state.nav, now, this.layout).data;
         if (this.lastSent && sameBytes(this.lastSent, frame)) continue;
         this.seq = (this.seq + 1) % 256;
         await this.writeFrame(

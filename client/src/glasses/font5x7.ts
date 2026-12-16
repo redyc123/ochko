@@ -121,7 +121,11 @@ export function normalizeText(text: string): string {
   return text.toUpperCase().replace(/…/g, '...');
 }
 
+export function glyphKey(ch: string): string {
+  return ALIASES[ch] ?? ch;
+}
+
 export function glyphColumns(ch: string): Uint8Array {
-  const key = ALIASES[ch] ?? ch;
+  const key = glyphKey(ch);
   return GLYPHS.get(key) ?? GLYPHS.get('?')!;
 }
