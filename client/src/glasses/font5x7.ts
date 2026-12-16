@@ -125,6 +125,10 @@ export function glyphKey(ch: string): string {
   return ALIASES[ch] ?? ch;
 }
 
+export function hasGlyph(ch: string): boolean {
+  return GLYPHS.has(glyphKey(ch));
+}
+
 export function glyphColumns(ch: string): Uint8Array {
   const key = glyphKey(ch);
   return GLYPHS.get(key) ?? GLYPHS.get('?')!;

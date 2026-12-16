@@ -191,6 +191,55 @@ describe('FrameCompositor: уведомления', () => {
 
   const notify = { app: 0 as const, prio: 0, ttlS: 5, title: 'Мама', body: 'Позвони' };
 
+  it('будит экран после записи уведомления и не будит при возврате к часам', async () => {
+    const { frames, compositor, api, advance } = setupClock();
+    const clock = jest.fn(async () => {});
+    const wake = jest.fn(async () => {
+      expect(frames).toHaveLength(1);
+    });
+    compositor.start(clock, wake);
+    try {
+      await compositor.refresh();
+      expect(wake).not.toHaveBeenCalled();
+      await api.showNotify(notify);
+      expect(wake).toHaveBeenCalledTimes(1);
+      await compositor.refresh();
+      await advance(5_000);
+      expect(clock).toHaveBeenCalledTimes(2);
+      expect(wake).toHaveBeenCalledTimes(1);
+    } finally {
+      compositor.stop();
+    }
+  });
+
+  it('без локальных часов будит только для видимых уведомлений, включая повторные', async () => {
+    const { compositor, api } = setupClock();
+    const wake = jest.fn(async () => {});
+    compositor.start(undefined, wake);
+    try {
+      await api.showNotify(notify);
+      await api.showNotify(notify);
+      expect(wake).toHaveBeenCalledTimes(2);
+      await api.showNavState(NavState.GUIDING);
+      await api.showNotify(notify);
+      expect(wake).toHaveBeenCalledTimes(2);
+    } finally {
+      compositor.stop();
+    }
+  });
+
+  it('не будит экран, если до отправки уведомления появился ответ агента', async () => {
+    const { compositor, api } = setupClock();
+    const wake = jest.fn(async () => {});
+    compositor.start(undefined, wake);
+    try {
+      await Promise.all([api.showNotify(notify), api.showText(15, 'Ответ')]);
+      expect(wake).not.toHaveBeenCalled();
+    } finally {
+      compositor.stop();
+    }
+  });
+
   it('на часах показывает уведомление 5 секунд, потом снова часы', async () => {
     const { frames, compositor, api, image, advance } = setupClock();
     await compositor.refresh();

@@ -6,6 +6,7 @@ import { ManeuverIcon } from '../nav/maneuverMap';
 import { Bitmap, STANDARD, textWidth } from './bitmap';
 import { MICRO, SMALL } from './compactFont';
 import { applyDisplayLayout, DEFAULT_DISPLAY_LAYOUT, type DisplayLayout } from './displayLayout';
+import { hasGlyph, normalizeText } from './font5x7';
 
 const MAX_COLS = 12;
 const WEEKDAYS = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'];
@@ -105,6 +106,17 @@ export function drawManeuverIcon(
   }
 }
 
+// Для заголовка есть только одна строка. Убираем невидимые символы и
+// неподдерживаемые украшения до переноса, чтобы они не вытеснили имя.
+function notificationTitle(title: string): string {
+  const clean = normalizeText(title.normalize('NFKC')).replace(
+    /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe0e\ufe0f\ufeff]/g,
+    '',
+  );
+  const readable = [...clean].map((ch) => (hasGlyph(ch) ? ch : ' ')).join('');
+  return wrapToLines(readable.replace(/^\s*\?+(?:\s+|$)/, ''), MAX_COLS)[0] || 'СООБЩЕНИЕ';
+}
+
 function drawLines(b: Bitmap, lines: readonly string[]): void {
   const shown = lines.slice(0, 5);
   const step = b.font.height + 1;
@@ -194,7 +206,7 @@ export function renderScreen(
       break;
     case 'notify':
       drawLines(b, [
-        ...wrapToLines(content.notify.title, MAX_COLS).slice(0, 1),
+        notificationTitle(content.notify.title),
         ...wrapToLines(content.notify.body, MAX_COLS).slice(0, 4),
       ]);
       break;

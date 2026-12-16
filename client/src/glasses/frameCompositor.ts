@@ -26,6 +26,7 @@ export class FrameCompositor {
   private state: EmulatorScreenState = createInitialScreenState();
   private readonly reassembler = new PacketReassembler();
   private layout = DEFAULT_DISPLAY_LAYOUT;
+  private wakeDisplay?: () => Promise<void>;
   private writeClock?: (now: Date, layout: DisplayLayout) => Promise<void>;
   private clockSync: { at: number; offset: number; layout: DisplayLayout } | null = null;
   private seq = -1;
@@ -66,7 +67,17 @@ export class FrameCompositor {
       // Расстояние из прошлого NAV_PROGRESS относится к предыдущему манёвру
       this.state = { ...this.state, nav: { ...this.state.nav, progress: null } };
     }
-    return this.refresh();
+    if (message.type !== 'NOTIFY') return this.refresh();
+
+    // Во сне FRAME обновляет только буфер. Будим OLED после записи кадра,
+    // если за время передачи уведомление не сменилось и не истекло.
+    const notification = this.state.notify;
+    return this.refresh().then(() => {
+      const current = this.activeContent();
+      if (current.kind === 'notify' && current.notify === notification) {
+        return this.wakeDisplay?.();
+      }
+    });
   }
 
   /** Перерисовывает экран; кадр уходит, только если он отличается от отправленного. */
@@ -140,10 +151,14 @@ export class FrameCompositor {
   }
 
   /** Новое соединение: экран очков неизвестен, следующий кадр уйдёт обязательно. */
-  start(writeClock?: (now: Date, layout: DisplayLayout) => Promise<void>): void {
+  start(
+    writeClock?: (now: Date, layout: DisplayLayout) => Promise<void>,
+    wakeDisplay?: () => Promise<void>,
+  ): void {
     this.lastSent = null;
     this.stop();
     this.writeClock = writeClock;
+    this.wakeDisplay = wakeDisplay;
     this.timer = setInterval(() => {
       this.refresh().catch(() => undefined);
     }, CLOCK_TICK_MS);
@@ -153,6 +168,7 @@ export class FrameCompositor {
   stop(): void {
     this.clockSync = null;
     this.writeClock = undefined;
+    this.wakeDisplay = undefined;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.notifyTimer) clearTimeout(this.notifyTimer);

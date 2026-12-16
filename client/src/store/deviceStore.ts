@@ -244,6 +244,7 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
             snapshot.info?.caps.localClock
               ? (now, layout) => glassesApi.showLocalClock(now, layout)
               : undefined,
+            () => glassesApi.wakeDisplay(),
           );
         } else transport.compositor.stop();
       });
