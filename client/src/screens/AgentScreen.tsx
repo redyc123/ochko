@@ -84,7 +84,8 @@ export function AgentScreen(): React.JSX.Element {
   };
 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
-  const statusLabel = STATUS_LABELS[status] ?? status;
+  const statusLabel =
+    status === 'thinking' && partial ? 'Отвечаю…' : (STATUS_LABELS[status] ?? status);
   const listening = status === 'listening';
   const busy = status === 'thinking';
 
@@ -163,7 +164,13 @@ export function AgentScreen(): React.JSX.Element {
         }}
         ListFooterComponent={
           partial ? (
-            <View style={[styles.bubble, styles.userBubble, styles.partialBubble]}>
+            <View
+              style={[
+                styles.bubble,
+                busy ? styles.botBubble : styles.userBubble,
+                styles.partialBubble,
+              ]}
+            >
               <Text style={styles.bubbleText}>{partial}</Text>
             </View>
           ) : undefined

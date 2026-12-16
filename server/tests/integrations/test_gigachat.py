@@ -72,3 +72,41 @@ def test_chat_endpoint_oauth_failure_is_502() -> None:
         res = http.post("/chat", content=b"{}")
     assert res.status_code == 502
     assert "401" in res.json()["error"]
+
+
+async def test_stream_auth_retry_and_live_text():
+    from unittest.mock import AsyncMock, Mock
+
+    transport = FakeTransport([])
+    session = Mock()
+    first, second = AsyncMock(), AsyncMock()
+    session.post.side_effect = [first, second]
+    first.__aenter__.return_value.status = 401
+    second.__aenter__.return_value.status = 200
+    chunks = []
+
+    async def lines():
+        yield 'data: {"choices":[{"delta":{"content":"Привет"}}]}\n'.encode()
+        assert chunks == ["Привет"]
+        yield b'data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n'
+        yield b'data: [DONE]\n'
+
+    second.__aenter__.return_value.content = lines()
+    client = GigaChatClient("key", transport, stream_session=session)
+    result = await GigaChatProvider(client).chat([], [], on_text=chunks.append)
+    assert result == {"kind": "text", "text": "Привет!"}
+    assert transport.tokens_issued == 2
+    assert json.loads(session.post.call_args.kwargs["data"])["stream"] is True
+
+
+async def test_stream_function_call_keeps_state():
+    class FakeStream:
+        async def stream_chat(self, body):
+            yield {"content": "", "functions_state_id": "id",
+                   "function_call": {"name": "navigate_to", "arguments": {"query": "ТЦ"}}}
+
+    chunks = []
+    output = await GigaChatProvider(FakeStream()).chat([], [], on_text=chunks.append)
+    assert not chunks
+    assert output == {"kind": "functionCall", "functionsStateId": "id",
+                      "call": {"name": "navigate_to", "arguments": {"query": "ТЦ"}}}

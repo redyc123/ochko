@@ -52,6 +52,11 @@ uv run pytest
   `{result: {...}|null}`. Пустой `result` означает, что адрес не найден.
 - `POST /agent` — сессионный диалог агента: `{"session_id"?, "user_text", "context": {position, nav_status}}`
   → `{session_id, reply: {display, full, candidates, actions}}`. `actions` клиент исполняет локально.
+  Для потокового ответа укажите `Accept: application/x-ndjson`. Сервер посылает
+  строки JSON с полем `delta` при генерации текста. Последняя строка содержит
+  обычные `session_id` и `reply` или ошибку `error`. Клиент применяет действия
+  один раз из финального ответа и показывает на очках страницы из `reply.full`.
+  Короткое `reply.display` сохранено для предыдущих версий приложения.
 - `POST /stt` — распознавание речи из моно PCM16 LE, 16 кГц.
 
 В приложении адрес задаётся `EXPO_PUBLIC_AGENT_PROXY_URL` (`client/.env`) или

@@ -32,7 +32,7 @@ export interface AgentStoreState {
   proxyUrl: string;
   status: AgentStatus;
   messages: ChatEntry[];
-  /** Промежуточный текст распознавания, пока говорят. */
+  /** Промежуточное распознавание речи или формирующийся ответ. */
   partial: string;
   candidates: GeocodeResult[];
   errorMessage: string | null;
@@ -71,6 +71,8 @@ function executeActions(actions: ServerAgentAction[]): ServerAgentActionResult[]
 export const useAgentStore = create<AgentStoreState>((set, get) => {
   let nextId = 1;
   let listenHandle: ListenHandle | null = null;
+  let currentTurn: AbortController | null = null;
+  let refreshDeadline: (() => void) | undefined;
   let glassesRequest: AbortController | null = null;
   let stopGlasses: (() => void) | null = null;
   let sessionId: string | null = null;
@@ -78,6 +80,12 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
 
   function glassesApi() {
     return useDeviceStore.getState().glassesApi;
+  }
+
+  function finishAfterPages(end?: () => Promise<void>) {
+    if (!end) return;
+    const pending = glassesApi().pendingAnswer();
+    void (pending ? pending.then(end) : end()).catch(() => undefined);
   }
 
   function push(role: ChatEntry['role'], text: string) {
@@ -135,9 +143,17 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       stopGlasses = recording.stop;
       const pcm = await recording.result;
       stopGlasses = null;
-      deadline = setTimeout(() => controller.abort('server-timeout'), 30000);
+      void glassesApi()
+        .showText(0, 'Распознаю…')
+        .catch(() => undefined);
+      refreshDeadline = () => {
+        clearTimeout(deadline);
+        deadline = setTimeout(() => controller.abort('server-timeout'), 30000);
+      };
+      refreshDeadline();
       const text = await transcribeGlasses(get().proxyUrl, pcm, controller.signal);
       if (controller.signal.aborted) throw new Error('Голосовой запрос прерван.');
+      refreshDeadline();
       if (text) await get().ask(text, controller.signal);
       else {
         set({ status: get().candidates.length ? 'awaiting_choice' : 'idle' });
@@ -157,7 +173,8 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
       }
     } finally {
       clearTimeout(deadline);
-      await endBackground?.().catch(() => undefined);
+      refreshDeadline = undefined;
+      finishAfterPages(endBackground);
       if (glassesRequest === controller) glassesRequest = null;
       stopGlasses = null;
     }
@@ -194,13 +211,18 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         .showAgentState(AgentState.THINKING)
         .catch(() => undefined);
       const controller = signal ? undefined : new AbortController();
+      currentTurn = controller ?? null;
       let endBackground: (() => Promise<void>) | undefined;
       try {
         const device = useDeviceStore.getState();
         if (controller && device.mode === 'ble' && device.bleConnection.state === 'connected') {
           endBackground = await beginVoiceBackground(controller).catch(() => undefined);
         }
-        const requestSignal = signal ?? (endBackground ? controller?.signal : undefined);
+        const requestSignal = signal ?? controller?.signal;
+        if (requestSignal?.aborted) return;
+        const connected = device.mode === 'ble' && device.bleConnection.state === 'connected';
+        const playback = glassesApi().beginAnswer(device.displayLayout, ANSWER_TTL_S, connected);
+        let streamed = '';
         const nav = useNavStore.getState();
         const sentActionResults = actionResults;
         const result = await agentTurn(
@@ -215,11 +237,19 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
             },
           },
           requestSignal,
+          (delta) => {
+            if (requestSignal?.aborted) return;
+            if (signal && signal === glassesRequest?.signal) refreshDeadline?.();
+            streamed += delta;
+            set({ partial: streamed });
+            void playback.update(streamed);
+          },
         );
         if (requestSignal?.aborted) throw new Error('Голосовой запрос прерван.');
         actionResults = actionResults.slice(sentActionResults.length);
         sessionId = result.session_id;
         const reply = result.reply;
+        set({ partial: '' });
         push('assistant', reply.full);
         const awaiting = reply.candidates.length > 0;
         // Клиент исполняет маршрут/остановку, которые решил сервер-агент.
@@ -228,27 +258,24 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         const routeReady = applied.some(
           (action) => action.type === 'start_route' && action.status === 'applied',
         );
-        try {
-          const api = glassesApi();
-          // applyServerRoute уже вывел подсказку о запуске. Ответ остаётся в чате.
-          if (!routeReady) {
-            void api.showAgentState(AgentState.READY).catch(() => undefined);
-            await api.showText(ANSWER_TTL_S, reply.display);
-          }
-          const device = useDeviceStore.getState();
-          if (device.mode === 'ble' && device.bleConnection.state === 'connected') {
-            await api.wakeDisplay();
-          }
-        } catch {
-          // Текст уже получен и показан в чате. BLE может оборваться при отправке.
+        // READY отменяет показ текста, чтобы не перекрывать подсказку запуска маршрута.
+        if (routeReady) {
+          if (connected)
+            await glassesApi()
+              .wakeDisplay()
+              .catch(() => undefined);
+        } else {
+          await playback.update(reply.full || reply.display, true);
         }
-        await endBackground?.().catch(() => undefined);
+        finishAfterPages(endBackground);
         endBackground = undefined;
+        if (requestSignal?.aborted) return;
         set({
           status: awaiting ? 'awaiting_choice' : 'idle',
           candidates: reply.candidates,
         });
       } catch (err) {
+        if (controller?.signal.reason === 'reset') return;
         if (signal?.aborted) throw err;
         if (controller?.signal.aborted) {
           fail('iPhone остановил запрос в фоне. Повторите с открытым приложением.');
@@ -256,6 +283,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
           fail(err instanceof ServerError ? err.message : 'Ошибка агента.');
         }
       } finally {
+        if (currentTurn === controller) currentTurn = null;
         await endBackground?.().catch(() => undefined);
       }
     },
@@ -292,6 +320,7 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
     },
 
     resetDialog: () => {
+      currentTurn?.abort('reset');
       glassesRequest?.abort('reset');
       listenHandle?.abort();
       listenHandle = null;

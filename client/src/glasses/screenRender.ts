@@ -195,7 +195,10 @@ export function renderScreen(
   switch (content.kind) {
     case 'confirm':
     case 'agent_text':
-      drawLines(b, wrapToLines(content.text, MAX_COLS));
+      drawLines(
+        b,
+        content.text.split('\n').flatMap((line) => wrapToLines(line, MAX_COLS)),
+      );
       break;
     case 'agent_state':
       drawLines(b, wrapToLines(agentStateLabel(content.state), MAX_COLS));

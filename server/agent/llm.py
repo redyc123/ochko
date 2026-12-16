@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 
+import aiohttp
+
+from integrations.gigachat import GigaChatError
+
 
 class LlmError(Exception):
     pass
@@ -74,7 +78,7 @@ class GigaChatProvider(LlmProvider):
         self._model = model
         self._temperature = temperature
 
-    async def chat(self, messages: list[dict], functions: list[dict]) -> dict:
+    async def chat(self, messages: list[dict], functions: list[dict], on_text=None) -> dict:
         body: dict = {
             "model": self._model,
             "temperature": self._temperature,
@@ -83,6 +87,20 @@ class GigaChatProvider(LlmProvider):
         if functions:
             body["functions"] = functions
             body["function_call"] = "auto"
+        if on_text is not None:
+            body["stream"] = True
+            parts = []
+            function = None
+            try:
+                async for delta in self._client.stream_chat(json.dumps(body).encode()):
+                    if delta.get("function_call"):
+                        function = parse_gigachat_reply({"choices": [{"message": delta}]})
+                    if text := delta.get("content"):
+                        parts.append(text)
+                        on_text(text)
+            except (GigaChatError, aiohttp.ClientError, TimeoutError, ValueError) as err:
+                raise LlmError("Поток ответа прерван. Повторите запрос.") from err
+            return function or {"kind": "text", "text": "".join(parts).strip()}
         res = await self._client.chat(json.dumps(body).encode())
         if res.status != 200:
             raise LlmError(f"GigaChat ответил {res.status}")

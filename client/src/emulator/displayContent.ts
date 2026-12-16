@@ -16,7 +16,10 @@ export function contentToPages(content: ReturnType<typeof selectActiveContent>):
     case 'confirm':
       return paginate(wrapToLines(content.text, DISPLAY_COLS), DISPLAY_ROWS);
     case 'agent_text':
-      return paginate(wrapToLines(content.text, DISPLAY_COLS), DISPLAY_ROWS);
+      return paginate(
+        content.text.split('\n').flatMap((line) => wrapToLines(line, DISPLAY_COLS)),
+        DISPLAY_ROWS,
+      );
     case 'agent_state':
       return [[agentStateLabel(content.state)]];
     case 'nav_maneuver': {

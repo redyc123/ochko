@@ -143,17 +143,58 @@ export interface ServerAgentResult {
   reply: ServerAgentReply;
 }
 
+/** Разделитель — перевод строки. HTTP может разбить и запись, и символ UTF-8. */
+export async function readAgentStream(
+  body: ReadableStream<Uint8Array>,
+  onDelta: (delta: string) => void,
+): Promise<ServerAgentResult> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const lines = buffer.split('\n');
+      buffer = done ? '' : lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (typeof event.delta === 'string') onDelta(event.delta);
+        else if (event.error) throw new ServerError(event.error, 502);
+        else if (event.session_id && typeof event.reply?.full === 'string') return event;
+      }
+      if (done) throw new ServerError('Ответ ассистента прерван.', 502);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function agentTurn(
   baseUrl: string,
   params: ServerAgentParams,
   signal?: AbortSignal,
+  onDelta?: (delta: string) => void,
 ): Promise<ServerAgentResult> {
-  const res = await fetch(`${trimTrailingSlash(baseUrl)}/agent`, {
+  const send = onDelta ? (await import('expo/fetch')).fetch : fetch;
+  const res = await send(`${trimTrailingSlash(baseUrl)}/agent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(onDelta ? { Accept: 'application/x-ndjson' } : {}),
+    },
     body: JSON.stringify(params),
     signal,
   });
+  if (
+    onDelta &&
+    res.ok &&
+    res.body &&
+    res.headers.get('content-type')?.includes('application/x-ndjson')
+  ) {
+    return readAgentStream(res.body, onDelta);
+  }
   const data = (await res.json().catch(() => ({}))) as ServerAgentResult | { error?: string };
   if (!res.ok || !('session_id' in data) || !data.session_id) {
     const msg = 'error' in data && data.error ? data.error : `Ошибка сервера (${res.status})`;

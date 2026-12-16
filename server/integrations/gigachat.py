@@ -65,9 +65,11 @@ class GigaChatClient:
         transport: Transport,
         scope: str = "GIGACHAT_API_PERS",
         now: Callable[[], float] = time.time,
+        stream_session: aiohttp.ClientSession | None = None,
     ) -> None:
         self._auth_key = auth_key
         self._transport = transport
+        self._stream_session = stream_session
         self._scope = scope
         self._now = now
         self._token: str | None = None
@@ -121,3 +123,37 @@ class GigaChatClient:
             },
             body,
         )
+
+    async def stream_chat(self, body: bytes):
+        """SSE GigaChat. Повтор с обновлением токена допустим только до первого события."""
+        if self._stream_session is None:
+            raise GigaChatError("Не настроена потоковая сессия")
+        for retry in (False, True):
+            token = await self.access_token(force=retry)
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                       "Accept": "text/event-stream"}
+            async with self._stream_session.post(CHAT_URL, headers=headers, data=body) as response:
+                if response.status == 401 and not retry:
+                    continue
+                if response.status != 200:
+                    raise GigaChatError(f"GigaChat ответил {response.status}")
+                finished = False
+                # Итерация по StreamReader читает целые строки, включая многобайтный UTF-8.
+                async for line in response.content:
+                    if not line.startswith(b"data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == b"[DONE]":
+                        break
+                    if not payload:
+                        continue
+                    event = json.loads(payload)
+                    if event.get("error"):
+                        raise GigaChatError("Ошибка потока GigaChat")
+                    choices = event.get("choices")
+                    if choices:
+                        finished = finished or bool(choices[0].get("finish_reason"))
+                        yield choices[0].get("delta") or {}
+                if not finished:
+                    raise GigaChatError("Ответ GigaChat прерван")
+                return

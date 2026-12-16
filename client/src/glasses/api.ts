@@ -6,6 +6,7 @@ import {
   type DisplayMessage,
   type NotifyAppCode,
 } from '../ble/protocol/display';
+import { AnswerPlayback } from './answerPlayback';
 import type { DisplayLayout } from './displayLayout';
 import type { GlassesEvent } from '../ble/protocol/events';
 
@@ -38,9 +39,12 @@ export class GlassesApi {
   private readonly displaySeq = new SeqCounter();
   private readonly controlSeq = new SeqCounter();
 
+  private playback?: AnswerPlayback;
   private answerTimer: ReturnType<typeof setTimeout> | null = null;
 
   private cancelAnswerTimer(): void {
+    this.playback?.stop();
+    this.playback = undefined;
     if (this.answerTimer !== null) clearTimeout(this.answerTimer);
     this.answerTimer = null;
   }
@@ -107,6 +111,25 @@ export class GlassesApi {
   showAgentState(state: number): Promise<void> {
     this.cancelAnswerTimer();
     return this.sendDisplay({ type: 'AGENT_STATE', state });
+  }
+
+  pendingAnswer(): Promise<void> | undefined {
+    return this.playback?.delivered;
+  }
+
+  beginAnswer(layout: DisplayLayout, ttlS: number, wake: boolean): AnswerPlayback {
+    this.cancelAnswerTimer();
+    const playback = new AnswerPlayback(
+      layout,
+      async (text, newPage) => {
+        await this.sendDisplay({ type: 'AGENT_TEXT', ttlS, text });
+        if (wake && newPage && this.playback === playback) await this.wakeDisplay();
+      },
+      () => void this.clear(ClearLayer.AGENT).catch(() => undefined),
+      ttlS,
+    );
+    this.playback = playback;
+    return playback;
   }
 
   showText(ttlS: number, text: string): Promise<void> {

@@ -356,3 +356,29 @@ def test_agent_category_selects_nearest_on_foot(monkeypatch):
     assert action["type"] == "start_route"
     assert action["destination"]["displayName"] == mall.displayName
     router.route.assert_awaited_once_with((65.542, 57.146), (mall.lon, mall.lat), "pedestrian")
+
+
+def test_agent_stream_final_reply_and_history(monkeypatch):
+    import json
+    from agent.llm import GigaChatProvider
+
+    class Stream:
+        async def stream_chat(self, body):
+            messages = json.loads(body)["messages"]
+            if messages[-1]["content"] == "Ещё":
+                assert messages[-2] == {"role": "assistant", "content": "Вот\nответ"}
+            yield {"content": "Вот"}
+            yield {"content": "\nответ"}
+
+    monkeypatch.setattr(app_state, "llm", GigaChatProvider(Stream()))
+    with make_client() as http:
+        sid = None
+        for question in ("Вопрос", "Ещё"):
+            res = http.post("/agent", json={"user_text": question, "session_id": sid},
+                            headers={"Accept": "application/x-ndjson"})
+            assert res.headers["content-type"].startswith("application/x-ndjson")
+            first, second, final = [json.loads(line) for line in res.iter_lines()]
+            assert first == {"delta": "Вот"} and second == {"delta": "\nответ"}
+            assert final["reply"]["full"] == "Вот\nответ"
+            assert final["reply"]["actions"] == []
+            sid = final["session_id"]

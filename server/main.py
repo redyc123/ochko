@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-import logging
+import asyncio
+import json
 import logging
 import os
 import time
@@ -21,7 +22,7 @@ from typing import AsyncGenerator
 import aiohttp
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from agent.core import Agent, AgentContext, NavError, NavPort, normalize_nav_status, to_display_text
 from agent.llm import GigaChatProvider, LlmError
@@ -134,6 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app_state.gigachat = GigaChatClient(
             auth_key,
             aiohttp_transport(session),
+            stream_session=session,
             scope=os.environ.get("GIGA_CHAT_SCOPE", "GIGACHAT_API_PERS"),
         )
         app_state.llm = GigaChatProvider(app_state.gigachat)
@@ -234,6 +236,37 @@ async def reverse_geocode(request: Request) -> Response:
     return JSONResponse({"result": result.to_json() if result else None})
 
 
+async def stream_turn(session, text):
+    """Промежуточный текст не содержит действий. Маршрут передаётся только в конце."""
+    agent = session.agent
+    previous = (list(agent.history), list(agent.pending), list(agent.actions))
+    queue = asyncio.Queue()
+
+    async def run():
+        try:
+            return await agent.ask(text, on_text=queue.put_nowait)
+        finally:
+            queue.put_nowait(None)
+
+    task = asyncio.create_task(run())
+    completed = False
+    try:
+        while (chunk := await queue.get()) is not None:
+            yield json.dumps({"delta": chunk}, ensure_ascii=False) + "\n"
+        reply = await task
+        final = json.dumps({"session_id": session.id, "reply": reply.to_json()}, ensure_ascii=False)
+        completed = True
+        yield final + "\n"
+    except Exception:
+        log.exception("Agent stream failed")
+        yield '{"error":"Не удалось получить ответ ассистента."}\n'
+    finally:
+        if not completed:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            agent.history, agent.pending, agent.actions = previous
+
+
 @app.post("/agent")
 async def agent_endpoint(request: Request) -> Response:
     """Сессионный диалог агента.
@@ -287,6 +320,11 @@ async def agent_endpoint(request: Request) -> Response:
     )
     agent.nav = port
 
+    if "application/x-ndjson" in request.headers.get("accept", ""):
+        return StreamingResponse(
+            stream_turn(session, user_text), media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
     try:
         reply = await agent.ask(user_text)
     except LlmError as err:

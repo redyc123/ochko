@@ -165,7 +165,7 @@ class Agent:
         self.pending = []
         self.actions = []
 
-    async def ask(self, text: str) -> AgentReply:
+    async def ask(self, text: str, on_text=None) -> AgentReply:
         user_text = text.strip()
         if not user_text:
             return self.reply("Не расслышал, повторите.")
@@ -188,7 +188,8 @@ class Agent:
         self.history.append({"role": "user", "content": user_text})
         try:
             for _ in range(MAX_TOOL_STEPS):
-                result = await self.llm.chat(self.build_messages(), AGENT_FUNCTIONS)
+                options = {"on_text": on_text} if on_text is not None else {}
+                result = await self.llm.chat(self.build_messages(), AGENT_FUNCTIONS, **options)
                 if result["kind"] == "text":
                     answer = result.get("text") or "Не знаю, что ответить."
                     self.history.append({"role": "assistant", "content": answer})

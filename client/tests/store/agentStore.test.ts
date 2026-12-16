@@ -140,3 +140,39 @@ describe('agentStore: контекст и результаты действий'
     ]);
   });
 });
+
+it('показывает поток до завершения запроса, листает полный ответ и возвращает часы', async () => {
+  jest.useFakeTimers();
+  try {
+    const { emulator } = useDeviceStore.getState();
+    const screen = () => selectActiveContent(emulator.getScreenState());
+    useNavStore.getState().stopNavigation();
+    const full = 'Первая строка. ' + 'Длинный ответ. '.repeat(7) + 'Конец.';
+    mockedAgentTurn.mockImplementationOnce(async (_url, _params, _signal, delta) => {
+      delta?.('Первая');
+      expect(useAgentStore.getState().partial).toBe('Первая');
+      expect(screen()).toEqual({ kind: 'agent_text', text: 'ПЕРВАЯ' });
+      delta?.(full.slice('Первая'.length));
+      const data = reply();
+      data.reply.display = 'Первая…';
+      data.reply.full = full;
+      return data;
+    });
+    await useAgentStore.getState().ask('Расскажи');
+    expect(useAgentStore.getState().partial).toBe('');
+    expect(useAgentStore.getState().messages.at(-1)?.text).toBe(full);
+    const pages = [];
+    for (let i = 0; i < 8; i++) {
+      const current = screen();
+      if (current.kind !== 'agent_text') break;
+      pages.push(current.text);
+      if (current.text.endsWith('КОНЕЦ.')) break;
+      await jest.advanceTimersByTimeAsync(5000);
+    }
+    expect(pages.join(' ').replace(/\n/g, ' ')).toBe(full.toUpperCase());
+    await jest.advanceTimersByTimeAsync(15000);
+    expect(screen().kind).toBe('idle');
+  } finally {
+    jest.useRealTimers();
+  }
+});
