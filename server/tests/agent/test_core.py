@@ -245,3 +245,24 @@ def test_build_facts_includes_client_action_results():
     assert "Результаты последних действий на клиенте" in facts
     assert '"type": "start_route"' in facts
     assert '"status": "applied"' in facts
+
+
+async def test_category_auto_selects_clear_walking_leader():
+    places = [{"displayName": "Вояж", "walkingDistanceMeters": 120},
+              {"displayName": "ЦУМ", "walkingDistanceMeters": 430}]
+    agent = Agent(FakeLlm([]), FakeNav(places, {"distanceMeters": 120, "durationSeconds": 90}))
+    await agent.navigate_to("торговый центр")
+    assert agent.actions[0].destination == places[0]
+    assert not agent.pending
+
+
+@pytest.mark.parametrize("first,second", [(120, 250), (1000, 1200)])
+async def test_category_offers_comparable_routes_with_distances(first, second):
+    places = [{"displayName": "Вояж", "walkingDistanceMeters": first},
+              {"displayName": "ЦУМ", "walkingDistanceMeters": second}]
+    agent = Agent(FakeLlm([]), FakeNav(places, {"distanceMeters": second, "durationSeconds": 180}))
+    result = await agent.navigate_to("ТЦ")
+    assert result["need_clarification"] and not agent.actions
+    assert format_distance_short_ru(second) in result["candidates"][1]["name"]
+    response = await agent.ask("второй")
+    assert response.actions[0].destination == places[1]

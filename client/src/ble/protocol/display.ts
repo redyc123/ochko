@@ -45,6 +45,11 @@ export const NavState = {
   READY: 7,
 } as const;
 
+/** Переходы к маршруту, которые закрывают предыдущий ответ ассистента. */
+export function startsNavigationScreen(state: number): boolean {
+  return state === NavState.BUILDING || state === NavState.READY || state === NavState.GUIDING;
+}
+
 export const ClearLayer = { ALL: 0, NOTIFY: 1, NAV: 2, AGENT: 3 } as const;
 
 /** Расстояние 0xFFFF в NAV_MANEUVER/NAV_PROGRESS означает «неизвестно». */

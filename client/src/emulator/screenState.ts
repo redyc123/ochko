@@ -1,4 +1,10 @@
-import { ClearLayer, type DisplayMessage, NavState } from '../ble/protocol/display';
+import {
+  AgentState,
+  ClearLayer,
+  type DisplayMessage,
+  NavState,
+  startsNavigationScreen,
+} from '../ble/protocol/display';
 
 export interface NotifyLayer {
   app: number;
@@ -86,10 +92,20 @@ export function applyDisplayMessage(
           progress: { distM: message.distM, totalM: message.totalM, etaMin: message.etaMin },
         },
       };
-    case 'NAV_STATE':
-      return { ...state, nav: { ...state.nav, state: message.state } };
+    case 'NAV_STATE': {
+      const newRoute = message.state === NavState.BUILDING || message.state === NavState.READY;
+      return {
+        ...state,
+        nav: newRoute
+          ? { state: message.state, maneuver: null, progress: null }
+          : { ...state.nav, state: message.state },
+        agent: startsNavigationScreen(message.state)
+          ? { ...state.agent, text: null, state: AgentState.NONE }
+          : state.agent,
+      };
+    }
     case 'AGENT_STATE':
-      return { ...state, agent: { ...state.agent, state: message.state } };
+      return { ...state, agent: { ...state.agent, state: message.state, text: null } };
     case 'AGENT_TEXT':
       return { ...state, agent: { ...state.agent, text: message.text } };
     case 'CONFIRM':

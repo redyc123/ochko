@@ -30,9 +30,13 @@ SYSTEM_PROMPT = (
     "ответ показывается на маленьком экране очков, первые ~60 символов — самое важное. "
     "Без markdown, списков и эмодзи, если о них не просят. Отвечай на любые вопросы пользователя. "
     "Если просят проложить маршрут, отвести или подсказать дорогу — вызывай navigate_to. "
+    "Для поиска рядом по типу места передай query без адреса, города и выдуманного названия. "
+    "Например, «где попить кофе» — «кофейня», «отведи в ТЦ» — «торговый центр», "
+    "«хочу перекусить» — «поесть». Сохраняй явно названные места и адреса. "
+    "Если есть пешие расстояния, назови их вместе с вариантами. "
     "Если navigate_to вернул несколько вариантов — НЕ выбирай сам: коротко перечисли их с номерами "
     "и спроси, какой нужен. Когда пользователь ответит — вызови choose_destination с номером. "
-    "Если после пяти попыток не найден подходящий адрес рядом — предложи переформулировать запрос, "
+    "Если не найден подходящий адрес рядом — предложи переформулировать запрос, "
     "повторить попытку позже или указать точку на карте в приложении. Не выбирай адрес в другом городе. "
     "Если маршрут слишком длинный для пешего перехода — не предлагай его, а попроси более близкий адрес. "
     "Используй расстояние, время и следующий манёвр из контекста навигации, не выдумывай их. "
@@ -52,6 +56,21 @@ class NavError(Exception):
     def __init__(self, message: str, code: str = "nav_error") -> None:
         super().__init__(message)
         self.code = code
+
+
+def candidate_label(place: dict) -> str:
+    name = short_place_name(place["displayName"])
+    distance = place.get("walkingDistanceMeters")
+    if distance is not None:
+        return f"{name} — {format_distance_short_ru(distance)} пешком"
+    return name
+
+
+def clear_walking_lead(results: list[dict]) -> bool:
+    """Без проверенных пеших расстояний не угадываем выбор пользователя."""
+    first = results[0].get("walkingDistanceMeters")
+    second = results[1].get("walkingDistanceMeters")
+    return first is not None and second is not None and second - first >= max(150, first * 0.5)
 
 
 class NavPort:
@@ -245,7 +264,7 @@ class Agent:
         if ctx.action_results:
             facts.append(f"Результаты последних действий на клиенте: {_json(ctx.action_results)}.")
         if self.pending:
-            names = "; ".join(f"{i + 1}) {short_place_name(c['displayName'])}" for i, c in enumerate(self.pending))
+            names = "; ".join(f"{i + 1}) {candidate_label(c)}" for i, c in enumerate(self.pending))
             facts.append(f"Ждём выбора адреса: {names}.")
         return " ".join(facts)
 
@@ -284,18 +303,18 @@ class Agent:
                 "found": 0,
                 "code": "local_address_not_found",
                 "error": (
-                    "Подходящий адрес рядом не найден после пяти попыток. "
+                    "Подходящий адрес рядом не найден. "
                     "Предложи переформулировать запрос, повторить позже или указать точку на карте в приложении."
                 ),
             }
-        if len(results) == 1:
+        if len(results) == 1 or clear_walking_lead(results):
             return await self._plan_route(results[0])
         self.pending = results[:MAX_CANDIDATES]
         return {
             "found": len(self.pending),
             "need_clarification": True,
             "candidates": [
-                {"number": i + 1, "name": short_place_name(c["displayName"])}
+                {"number": i + 1, "name": candidate_label(c)}
                 for i, c in enumerate(self.pending)
             ],
         }

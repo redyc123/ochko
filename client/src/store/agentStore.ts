@@ -13,7 +13,6 @@ import {
   ServerError,
   type ServerAgentAction,
   type ServerAgentActionResult,
-  type ServerGeocodeResult,
 } from '../server/api';
 import { useDeviceStore } from './deviceStore';
 import { useNavStore } from './navStore';
@@ -224,11 +223,18 @@ export const useAgentStore = create<AgentStoreState>((set, get) => {
         push('assistant', reply.full);
         const awaiting = reply.candidates.length > 0;
         // Клиент исполняет маршрут/остановку, которые решил сервер-агент.
-        actionResults.push(...executeActions(reply.actions));
+        const applied = executeActions(reply.actions);
+        actionResults.push(...applied);
+        const routeReady = applied.some(
+          (action) => action.type === 'start_route' && action.status === 'applied',
+        );
         try {
           const api = glassesApi();
-          void api.showAgentState(AgentState.READY).catch(() => undefined);
-          await api.showText(ANSWER_TTL_S, reply.display);
+          // applyServerRoute уже вывел подсказку о запуске. Ответ остаётся в чате.
+          if (!routeReady) {
+            void api.showAgentState(AgentState.READY).catch(() => undefined);
+            await api.showText(ANSWER_TTL_S, reply.display);
+          }
           const device = useDeviceStore.getState();
           if (device.mode === 'ble' && device.bleConnection.state === 'connected') {
             await api.wakeDisplay();

@@ -1,5 +1,5 @@
 import { bytesToHex, hexToBytes } from '../../src/ble/protocol/bytes';
-import { ClearLayer, NavState } from '../../src/ble/protocol/display';
+import { AgentState, ClearLayer, NavState } from '../../src/ble/protocol/display';
 import { encodeFrame, packBitsEncode } from '../../src/ble/protocol/frame';
 import { GlassesApi } from '../../src/glasses/api';
 import { Bitmap } from '../../src/glasses/bitmap';
@@ -112,6 +112,64 @@ describe('FrameCompositor', () => {
     expect(frames).toHaveLength(1);
     expect(Array.from(frames[0]!.subarray(0, 2))).toEqual([0x02, 0x30]);
     expect(Array.from(frames[0]!.subarray(4, 8))).toEqual([0, 0, 72, 5]);
+  });
+
+  it('после диалога сразу показывает построение, старт и манёвр как без диалога', async () => {
+    jest.useFakeTimers();
+    const afterChat = setup();
+    const clean = setup();
+    await afterChat.api.showAgentState(AgentState.READY);
+    await afterChat.api.showText(15, 'Привет');
+    const compare = () =>
+      expect(afterChat.frames.at(-1)?.slice(4)).toEqual(clean.frames.at(-1)?.slice(4));
+    for (const state of [NavState.BUILDING, NavState.READY, NavState.GUIDING]) {
+      await afterChat.api.showNavState(state);
+      await clean.api.showNavState(state);
+      compare();
+    }
+    for (const { api } of [afterChat, clean]) {
+      await api.showManeuver({
+        icon: ManeuverIcon.RIGHT,
+        exitNo: 0,
+        distM: 120,
+        totalM: 900,
+        etaMin: 3,
+        street: 'Тверская',
+      });
+    }
+    compare();
+  });
+
+  it('после временного ответа во время ведения возвращает маршрут с актуальным расстоянием', async () => {
+    jest.useFakeTimers();
+    const { frames, api } = setup();
+    const clean = setup();
+    await api.showNavState(NavState.GUIDING);
+    await api.showAgentState(AgentState.READY);
+    await api.showText(15, 'Ответ');
+    const answer = frames.at(-1);
+    await api.showProgress(120, 900, 3);
+    await clean.api.showNavState(NavState.GUIDING);
+    await clean.api.showProgress(120, 900, 3);
+    await jest.advanceTimersByTimeAsync(14999);
+    expect(frames.at(-1)).toBe(answer);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(frames.at(-1)?.slice(4)).toEqual(clean.frames.at(-1)?.slice(4));
+  });
+
+  it('таймер старого ответа не закрывает новый ответ во время навигации', async () => {
+    jest.useFakeTimers();
+    const { frames, api } = setup();
+    await api.showNavState(NavState.GUIDING);
+    const route = frames.at(-1)?.slice(4);
+    await api.showText(15, 'Первый');
+    await jest.advanceTimersByTimeAsync(10_000);
+    await api.showText(15, 'Второй');
+    const second = frames.at(-1);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(frames.at(-1)).toBe(second);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(frames.at(-1)?.slice(4)).toEqual(route);
   });
 
   it('с маршрутом рисует манёвр вместо часов, после остановки — снова часы', async () => {

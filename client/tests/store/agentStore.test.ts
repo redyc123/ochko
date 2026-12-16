@@ -1,3 +1,4 @@
+import { NavState } from '@/ble/protocol/display';
 import { ButtonKind } from '@/ble/protocol/events';
 import { selectActiveContent } from '@/emulator/screenState';
 import { ManeuverIcon } from '@/nav/maneuverMap';
@@ -89,6 +90,21 @@ describe('agentStore: контекст и результаты действий'
       expect(mockedAgentTurn).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('показывает подсказку о старте маршрута вместо последнего ответа', async () => {
+    const { emulator } = useDeviceStore.getState();
+    const screen = () => selectActiveContent(emulator.getScreenState());
+    mockedAgentTurn.mockResolvedValueOnce(reply()).mockResolvedValueOnce(reply([START_ROUTE]));
+    await useAgentStore.getState().ask('Привет');
+    expect(screen().kind).toBe('agent_text');
+    await useAgentStore.getState().ask('Отведи в театр');
+    expect(screen()).toEqual({ kind: 'nav_state', state: NavState.READY });
+    expect(useAgentStore.getState().messages.at(-1)?.text).toBe('Готово');
+    emulator.pressButton(ButtonKind.SHORT);
+    expect(screen()).toEqual({ kind: 'nav_state', state: NavState.GUIDING });
+    useNavStore.getState().stopNavigation();
+    expect(screen().kind).toBe('idle');
+  });
 
   it('передаёт подробный маршрут и результат start_route со следующим запросом', async () => {
     mockedAgentTurn.mockResolvedValueOnce(reply([START_ROUTE])).mockResolvedValueOnce(reply());

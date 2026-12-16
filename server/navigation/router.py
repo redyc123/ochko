@@ -194,6 +194,34 @@ class OsrmRouter:
         self._lock = asyncio.Lock()
         self._last_request_at: float | None = None
 
+    async def walking_distances(self, origin, destinations) -> list[float | None]:
+        """Одна строка матрицы OSRM. null означает отсутствие пешего пути."""
+        coords = ";".join(f"{lon},{lat}" for lon, lat in [origin, *destinations])
+        targets = ";".join(str(i) for i in range(1, len(destinations) + 1))
+        prefix = "/routed-foot" if self.use_routed_prefix else ""
+        url = (f"{self.base_url.rstrip('/')}{prefix}/table/v1/foot/{coords}"
+               f"?sources=0&destinations={targets}&annotations=distance")
+        await self._pace()
+        session = self._session or aiohttp.ClientSession()
+        try:
+            async with session.get(url, headers={"User-Agent": self.user_agent}) as response:
+                if response.status != 200:
+                    raise RouteError("Матрица OSRM недоступна")
+                data = await response.json()
+        finally:
+            if session is not self._session:
+                await session.close()
+        rows = data.get("distances") if isinstance(data, dict) and data.get("code") == "Ok" else None
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list):
+            raise RouteError("Некорректная матрица OSRM")
+        row = rows[0]
+        if len(row) != len(destinations) or any(
+            d is not None and (type(d) not in (int, float) or not math.isfinite(d) or d < 0)
+            for d in row
+        ):
+            raise RouteError("Некорректные расстояния OSRM")
+        return row
+
     async def route(self, from_ll, to_ll, profile: Profile) -> dict:
         url = build_osrm_url(
             self.base_url, from_ll, to_ll, profile, use_routed_prefix=self.use_routed_prefix

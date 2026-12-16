@@ -323,3 +323,36 @@ def test_stt_returns_empty_text_for_silence():
     response = TestClient(app).post("/stt", content=bytes(32000))
     assert response.status_code == 200
     assert response.json() == {"text": "", "confidence": None}
+
+
+def test_agent_category_selects_nearest_on_foot(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    origin = {"lat": 57.146, "lon": 65.542}
+    mall = GeocodeResult("Галерея Вояж", 57.147, 65.542, "mall", 0.1)
+    other = GeocodeResult("Арбат", 57.1465, 65.542, "mall", 0.9)
+    llm = AsyncMock()
+    llm.chat.side_effect = [
+        {"kind": "functionCall", "call": {"name": "navigate_to", "arguments": {"query": "ТЦ"}}},
+        {"kind": "text", "text": "Идём в Галерею Вояж."},
+    ]
+    router = AsyncMock()
+    router.walking_distances.return_value = [850, 120]
+    router.route.return_value = {
+        "distanceMeters": 120, "durationSeconds": 90, "profile": "pedestrian",
+        "shape": [origin, {"lat": mall.lat, "lon": mall.lon}], "maneuvers": [],
+    }
+    overpass = AsyncMock()
+    overpass.search.return_value = [other, mall]
+    monkeypatch.setattr(app_state, "overpass", overpass)
+    monkeypatch.setattr(app_state, "router", router)
+    monkeypatch.setattr(app_state, "llm", llm)
+    with make_client() as http:
+        res = http.post("/agent", json={
+            "user_text": "отведи меня в торговый центр", "context": {"position": origin},
+        })
+    assert res.status_code == 200
+    action, = res.json()["reply"]["actions"]
+    assert action["type"] == "start_route"
+    assert action["destination"]["displayName"] == mall.displayName
+    router.route.assert_awaited_once_with((65.542, 57.146), (mall.lon, mall.lat), "pedestrian")

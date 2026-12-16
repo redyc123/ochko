@@ -1,6 +1,8 @@
 import { encodeControlMessage, type ControlMessage } from '../ble/protocol/control';
 import {
+  ClearLayer,
   encodeDisplayMessage,
+  startsNavigationScreen,
   type DisplayMessage,
   type NotifyAppCode,
 } from '../ble/protocol/display';
@@ -35,6 +37,13 @@ class SeqCounter {
 export class GlassesApi {
   private readonly displaySeq = new SeqCounter();
   private readonly controlSeq = new SeqCounter();
+
+  private answerTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private cancelAnswerTimer(): void {
+    if (this.answerTimer !== null) clearTimeout(this.answerTimer);
+    this.answerTimer = null;
+  }
 
   constructor(private readonly transport: GlassesTransport) {}
 
@@ -72,6 +81,7 @@ export class GlassesApi {
   }
 
   showNavState(state: number): Promise<void> {
+    if (startsNavigationScreen(state)) this.cancelAnswerTimer();
     return this.sendDisplay({ type: 'NAV_STATE', state });
   }
 
@@ -95,18 +105,28 @@ export class GlassesApi {
   }
 
   showAgentState(state: number): Promise<void> {
+    this.cancelAnswerTimer();
     return this.sendDisplay({ type: 'AGENT_STATE', state });
   }
 
   showText(ttlS: number, text: string): Promise<void> {
-    return this.sendDisplay({ type: 'AGENT_TEXT', ttlS, text });
+    this.cancelAnswerTimer();
+    const sent = this.sendDisplay({ type: 'AGENT_TEXT', ttlS, text });
+    if (ttlS > 0) {
+      this.answerTimer = setTimeout(() => {
+        void this.clear(ClearLayer.AGENT).catch(() => undefined);
+      }, ttlS * 1000);
+    }
+    return sent;
   }
 
   showConfirm(id: number, timeoutS: number, text: string): Promise<void> {
+    this.cancelAnswerTimer();
     return this.sendDisplay({ type: 'CONFIRM', id, timeoutS, text });
   }
 
   clear(layer: number): Promise<void> {
+    if (layer === ClearLayer.ALL || layer === ClearLayer.AGENT) this.cancelAnswerTimer();
     return this.sendDisplay({ type: 'CLEAR', layer });
   }
 

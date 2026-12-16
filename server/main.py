@@ -34,7 +34,8 @@ from integrations.gigachat import (
     make_ssl_context,
 )
 from navigation.geocode import GeocodeError, NominatimClient
-from navigation.localsearch import LocalSearch, LocalSearchError, LocationRequiredError
+from navigation.localsearch import LocalSearchError, LocationRequiredError
+from navigation.places import OverpassClient, PlaceSearch
 from navigation.router import (
     OsrmRouter,
     RouteError,
@@ -65,8 +66,8 @@ def load_env_file(path: Path) -> None:
 class ServerNavPort(NavPort):
     """Порт агента к навигации: использует серверные геокодинг и роутинг."""
 
-    def __init__(self, geocoder: NominatimClient, router: OsrmRouter) -> None:
-        self.geocoder = geocoder
+    def __init__(self, geocoder: NominatimClient, router: OsrmRouter, overpass: OverpassClient | None = None) -> None:
+        self.places = PlaceSearch(geocoder, overpass or OverpassClient(), router, max_pedestrian_route_distance_meters())
         self.router = router
         self.current_position: dict | None = None
 
@@ -75,11 +76,7 @@ class ServerNavPort(NavPort):
 
     async def search(self, query: str) -> list[dict]:
         try:
-            results = await LocalSearch(
-                self.geocoder,
-                max_distance_meters=max_pedestrian_route_distance_meters(),
-            ).search(query, self.current_position, limit=5)
-            return [result.to_json() for result in results]
+            return await self.places.search(query, self.current_position)
         except LocationRequiredError as err:
             raise NavError(str(err), "location_required") from err
         except LocalSearchError as err:
@@ -106,6 +103,7 @@ class AppState:
         self.gigachat: GigaChatClient | None = None
         self.llm: GigaChatProvider | None = None
         self.geocoder: NominatimClient | None = None
+        self.overpass = OverpassClient()
         self.router: OsrmRouter | None = None
         self.sessions: SessionStore = global_store
         self.stt: SpeechToText = WhisperSpeechToText()
@@ -179,15 +177,14 @@ async def geocode(request: Request) -> Response:
     limit = int(body.get("limit", 5))
 
     try:
-        results = await LocalSearch(
-            app_state.geocoder,
-            max_distance_meters=max_pedestrian_route_distance_meters(),
+        results = await PlaceSearch(
+            app_state.geocoder, app_state.overpass, app_state.router, max_pedestrian_route_distance_meters(),
         ).search(query, position, limit=limit)
     except LocationRequiredError as err:
         return JSONResponse({"error": str(err)}, status_code=400)
     except LocalSearchError as err:
         return JSONResponse({"error": str(err)}, status_code=502)
-    return JSONResponse({"results": [result.to_json() for result in results]})
+    return JSONResponse({"results": results})
 
 
 @app.post("/route")
@@ -256,7 +253,7 @@ async def agent_endpoint(request: Request) -> Response:
         else []
     )
 
-    port = ServerNavPort(app_state.geocoder, app_state.router)
+    port = ServerNavPort(app_state.geocoder, app_state.router, app_state.overpass)
     port.set_position(position)
 
     if session_id and (session := app_state.sessions.get(session_id)):
