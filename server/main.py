@@ -122,6 +122,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     auth_key = os.environ.get("GIGA_CHAT_AUTH_TOKEN")
     if not auth_key:
         raise RuntimeError("GIGA_CHAT_AUTH_TOKEN не задан (server/.env)")
+    if isinstance(app_state.stt, WhisperSpeechToText):
+        try:
+            app_state.stt.load()
+            log.info("Локальная модель Whisper small загружена")
+        except Exception:
+            log.exception("Не удалось загрузить локальную модель STT")
     # Сессия должна жить всё время работы приложения: закрывать её до yield
     # нельзя, иначе первый же запрос к GigaChat упадёт с "Session is closed".
     async with make_session(make_ssl_context(HERE / "russian_trusted_root_ca.crt")) as session:

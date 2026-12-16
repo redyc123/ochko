@@ -5,6 +5,9 @@ services:
     env_file: ./server/.env
     environment:
       SERVER_PORT: 8787
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./server/.models:/app/.models:ro
     ports:
       # 0.0.0.0 — чтобы телефон в той же сети достучался по IP компьютера
       - "8787:8787"
