@@ -196,3 +196,62 @@ describe('info-характеристика эмулятора декодиру�
     expect(useDeviceStore.getState().bleConnection.info?.protoVer).toBe(1);
   });
 });
+
+describe('автоподключение после разрядки очков', () => {
+  const store = useDeviceStore.getState();
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    store.setBluetoothReady(true);
+  });
+
+  afterEach(async () => {
+    await store.disconnect();
+    jest.useRealTimers();
+  });
+
+  async function loseConnection() {
+    const { manager } = makeFakeManager();
+    let drop = () => {};
+    const ble = {
+      ...manager,
+      onDeviceDisconnected: jest.fn((_id: string, callback: () => void) => {
+        drop = callback;
+        return { remove: jest.fn() };
+      }),
+    };
+    // @ts-expect-error Фейковый BLE-менеджер.
+    store.registerBleManager(ble);
+    useDeviceStore.setState({ mode: 'ble' });
+    await store.connect('DEV-1', 'Очки');
+    drop();
+    return { manager: ble, drop };
+  }
+
+  it('повторяет попытки до включения тех же очков и восстанавливает подписки', async () => {
+    const { manager, drop } = await loseConnection();
+    manager.connectToDevice.mockRejectedValueOnce(new Error('offline'));
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(manager.connectToDevice).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(4_000);
+    expect(manager.connectToDevice).toHaveBeenLastCalledWith('DEV-1', { timeout: 10_000 });
+    expect(manager.onDeviceDisconnected).toHaveBeenCalledTimes(2);
+    drop(); // запоздалое событие старого соединения
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(manager.connectToDevice).toHaveBeenCalledTimes(3);
+    expect(useDeviceStore.getState().bleConnection.state).toBe('connected');
+  });
+
+  it.each(['disconnect', 'forget', 'emulator', 'bluetoothOff'])(
+    'отменяет ожидание при %s',
+    async (action) => {
+      const { manager } = await loseConnection();
+      if (action === 'emulator') store.setMode('emulator');
+      else if (action === 'bluetoothOff') store.setBluetoothReady(false);
+      else if (action === 'forget') await store.forget();
+      else await store.disconnect();
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(manager.connectToDevice).toHaveBeenCalledTimes(1);
+    },
+  );
+});

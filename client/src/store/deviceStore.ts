@@ -118,6 +118,7 @@ export interface DeviceStoreState {
 
   onAudio: (listener: (frame: Uint8Array) => void) => () => void;
   hydrate: () => Promise<void>;
+  setBluetoothReady: (ready: boolean) => void;
   restoreConnection: () => Promise<void>;
   setDisplayLayout: (layout: DisplayLayout) => void;
   setMode: (mode: DeviceMode) => void;
@@ -134,6 +135,29 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
   let connection: GlassesConnection | null = null;
   let autoConnectDisabled = false;
   let restoring: Promise<void> | null = null;
+
+  let bluetoothReady = true;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 2_000;
+
+  function canRestore() {
+    return bluetoothReady && !autoConnectDisabled && get().mode === 'ble' && !!get().lastDeviceId;
+  }
+
+  function cancelRetry() {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    retryDelay = 2_000;
+  }
+
+  function scheduleRetry() {
+    if (!canRestore() || retryTimer !== undefined) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void get().restoreConnection();
+    }, retryDelay);
+    retryDelay = Math.min(30_000, retryDelay * 2);
+  }
 
   const transport = new DelegatingTransport(emulator, () => get().mode);
   const glassesApi = new GlassesApi(transport);
@@ -183,19 +207,22 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
       set(patch);
     },
 
+    setBluetoothReady: (ready) => {
+      bluetoothReady = ready;
+      if (!ready) cancelRetry();
+    },
+
     restoreConnection: () => {
       if (restoring) return restoring;
       const active = connection;
-      const { mode, lastDeviceId, lastDeviceName } = get();
-      if (!active || autoConnectDisabled || mode !== 'ble' || !lastDeviceId)
-        return Promise.resolve();
+      const { lastDeviceId, lastDeviceName } = get();
+      if (!active || !canRestore() || !lastDeviceId) return Promise.resolve();
 
       restoring = (async () => {
         if (active.getSnapshot().state === 'connecting' || (await active.isConnected())) return;
         if (
           active !== connection ||
-          autoConnectDisabled ||
-          get().mode !== 'ble' ||
+          !canRestore() ||
           get().lastDeviceId !== lastDeviceId ||
           active.getSnapshot().state === 'connecting'
         )
@@ -231,13 +258,32 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
 
     setMode: (mode) => {
       set({ mode });
+      if (mode === 'ble') void get().restoreConnection();
+      else {
+        cancelRetry();
+        if (connection?.getSnapshot().state === 'connecting') void connection.disconnect();
+      }
       void AsyncStorage.setItem(STORAGE_KEY_MODE, mode);
     },
 
     registerBleManager: (manager) => {
+      cancelRetry();
       scanningManager = manager;
       connection = new GlassesConnection(manager);
+      const active = connection;
       connection.onStateChange((snapshot) => {
+        if (active !== connection) return;
+        if (snapshot.state === 'connecting') {
+          clearTimeout(retryTimer);
+          retryTimer = undefined;
+        }
+        if (
+          snapshot.state === 'disconnected' ||
+          (snapshot.state === 'error' && snapshot.deviceId === get().lastDeviceId)
+        ) {
+          scheduleRetry();
+        }
+        if (snapshot.state === 'connected') cancelRetry();
         set({ bleConnection: snapshot });
         if (snapshot.state === 'connected') {
           transport.compositor.start(
@@ -263,16 +309,22 @@ export const useDeviceStore = create<DeviceStoreState>((set, get) => {
       if (!connection) {
         throw new Error('BLE-менеджер не зарегистрирован — невозможно подключиться.');
       }
-      if (connection.getSnapshot().state === 'connecting') return;
-      await connection.connect(deviceId, name);
+      const current = connection.getSnapshot();
+      if (current.state === 'connecting') {
+        if (current.deviceId === deviceId) return;
+        await connection.disconnect();
+      }
+      cancelRetry();
+      await connection.connect(deviceId, name, 30_000);
       autoConnectDisabled = false;
-      await AsyncStorage.removeItem(STORAGE_KEY_AUTO_CONNECT_DISABLED);
       set({ lastDeviceId: deviceId, lastDeviceName: name });
+      await AsyncStorage.removeItem(STORAGE_KEY_AUTO_CONNECT_DISABLED);
       await AsyncStorage.setItem(STORAGE_KEY_LAST_DEVICE, JSON.stringify({ id: deviceId, name }));
     },
 
     disconnect: async () => {
       autoConnectDisabled = true;
+      cancelRetry();
       await Promise.all([
         connection?.disconnect(),
         AsyncStorage.setItem(STORAGE_KEY_AUTO_CONNECT_DISABLED, 'true'),

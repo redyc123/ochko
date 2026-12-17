@@ -36,13 +36,15 @@ export default function App(): React.JSX.Element {
     let disposed = false;
     const restore = async () => {
       await hydrated;
-      if (!disposed && (await manager?.state()) === 'PoweredOn') {
-        await store.restoreConnection();
-      }
+      const ready = (await manager?.state()) === 'PoweredOn';
+      if (disposed) return;
+      store.setBluetoothReady(ready);
+      if (ready) await store.restoreConnection();
     };
     const tryRestore = () => void restore().catch(() => undefined);
     const bluetooth = manager?.onStateChange((state) => {
       if (state === 'PoweredOn') tryRestore();
+      else store.setBluetoothReady(false);
     }, true);
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active') tryRestore();
@@ -51,6 +53,7 @@ export default function App(): React.JSX.Element {
     const stopNotifications = startPhoneNotifications(store.glassesApi);
     return () => {
       disposed = true;
+      store.setBluetoothReady(false);
       bluetooth?.remove();
       foreground.remove();
       stopNotifications();

@@ -356,10 +356,12 @@ export class GlassesConnection {
         onEventsNotification,
       ),
     );
+    const attempt = this.attempt;
     this.subscriptions.push(
       this.manager.onDeviceDisconnected(deviceId, () => {
+        if (attempt !== this.attempt) return;
         this.clearSubscriptions();
-        this.update({ state: 'disconnected' });
+        this.update({ state: 'disconnected', info: null });
       }),
     );
   }
